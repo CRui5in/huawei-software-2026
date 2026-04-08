@@ -835,3 +835,151 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v1.3` as a narrow correctness patch rather than a new main algorithm.
 - If the online score improves, continue mining similar “repair only when suspicious” ideas.
 - If the online score stays flat again, stop guessing local repairs and move to explicit hidden-style counterexample generation as the primary path forward.
+
+## v1.4 Practice-Conditioned Learning Data
+
+### Observation
+
+- The first synthetic ranking dataset was useful for wiring the learning pipeline, but it was not close enough to the visible non-convex practice distribution.
+- On the synthetic holdout used by the first ranking experiments, the average boundary segment count was only about `24`.
+- On the visible non-convex official practice files, the current exact decomposition produces much denser unions:
+- `practice_3`: about `71` boundary segments on scored non-convex queries.
+- `practice_7`: about `70` boundary segments on scored non-convex queries.
+- Therefore the original synthetic set is structurally easier than the visible hard practice files.
+
+### Conclusion
+
+- Model capacity is not the main bottleneck yet; data realism is.
+- A larger model can fit within the package budget easily, but without practice-shaped training data it is more likely to learn synthetic bias than useful ranking structure.
+
+### Decision
+
+- Add a practice-conditioned dataset generator that reads the official `practice_*.in` polygon pairs directly, keeps the real non-convex query distribution as seeds, and augments around the exact teacher MTVs.
+- Use this practice-conditioned data as the next accuracy-first training source, then revisit larger MLP variants only after the harder data path is in place.
+
+## 2026-04-08 / v1.3 Online Follow-up
+
+### Observation
+
+- The official online score for `v1.3` dropped from the stable `332360` level to `328800`.
+- Visible practice output still matched `332360.cpp`, so the regression is best explained by hidden-only correctness loss rather than visible-case behavior or small runtime differences.
+
+### Diagnosis
+
+- The risky part of `v1.3` was not the idea of checking suspicious queries; it was the fallback replacement rule itself.
+- Once the default answer was considered locally suspicious, the code was allowed to replace it with any containing-cell edge projection that passed a local “not obviously still inside” test.
+- That replacement rule did not guarantee that the new candidate lay on the true union boundary, and it did not guarantee that the new candidate was shorter than the original boundary-derived MTV.
+- Therefore `v1.3` could change a stable answer into a legal-looking but nonminimal hidden answer, which is exactly the kind of mistake that fits the observed score drop.
+
+### Conclusion
+
+- Local repair heuristics that change the answer direction are much riskier than they first appear, even when they preserve visible outputs.
+- The more promising repair space is now:
+- keep the original answer direction;
+- only refine the distance along that same direction using actual union-membership tests.
+
+## 2026-04-08 / v1.5
+
+### Goal
+
+- Replace the failed direction-changing fallback with a more conservative same-direction refinement.
+- Keep the stable general nearest-boundary direction, and only adjust how far along that direction the final answer travels.
+
+### Current Understanding
+
+- `v1.3` showed that changing the answer direction from local fallback candidates is too risky for hidden correctness.
+- However, the hidden problem may still be that the chosen boundary point is slightly too far out or too far in along the correct direction.
+- A one-dimensional refinement along the already chosen direction is safer because it does not introduce a new geometric branch.
+
+### Hypothesis
+
+- If the current nearest-boundary MTV overshoots the true first exit point of the union, then scanning along the same ray from the query point should find an earlier non-interior point and shorten the MTV without changing its direction.
+- If the current MTV already ends on a boundary point, then no refinement is needed.
+- If the current MTV undershoots and still lands inside, then extending along the same ray may repair legality without inventing a new direction.
+
+### Method
+
+- Removed the `v1.3` containing-cell projection fallback from the active query path.
+- Added a same-direction ray refinement inside the general solver:
+- start from the default nearest-boundary MTV;
+- if its endpoint is already classified as boundary, keep it unchanged;
+- otherwise, search only along that same ray for the first point whose union classification is not strict interior;
+- use a coarse bracket followed by binary refinement along that same direction.
+- This keeps the boundary set, decomposition, and top-level solver dispatch unchanged.
+
+### Expected Impact
+
+- Preserve the stable direction chosen by the existing solver.
+- Repair overshoot or undershoot errors that are purely radial along the chosen direction.
+- Stay much lower risk than direction-changing fallback candidates.
+
+### Experiment Summary
+
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; after tightening the trigger to skip already-boundary endpoints, no visible output differences were observed.
+- Observed total times for the tightened same-direction refinement build on the seven practice files were approximately:
+- `practice_1`: 7.72 ms
+- `practice_2`: 6.89 ms
+- `practice_3`: 12.18 ms
+- `practice_4`: 10.43 ms
+- `practice_5`: 9.55 ms
+- `practice_6`: 10.12 ms
+- `practice_7`: 10.51 ms
+
+### Result
+
+- The same-direction refinement survived visible practice checks without changing any visible answers relative to `332360.cpp`.
+- It is slower than the stable baseline on visible practice, but the intended value is hidden correctness rather than runtime.
+- Compared with `v1.3`, this version removes the most dangerous ingredient: answer replacement by unrelated geometric directions.
+
+### Risks / Open Questions
+
+- The ray refinement still assumes that a same-direction correction is useful on at least some hidden cases; this is not yet proven.
+- Because the refinement uses repeated union-membership queries, it adds noticeable visible overhead on general-heavy cases.
+- Online validation is still needed to know whether this more conservative repair is actually better than doing nothing.
+
+### Next Decision
+
+- Treat `v1.5` as a more defensible hidden-correctness experiment than `v1.3`.
+- If the online score stays flat or drops again, stop local repair guessing and move primary effort to explicit hidden-style counterexample generation or practice-conditioned learning experiments.
+
+## v1.5 Larger Practice-Shaped MLP
+
+### Observation
+
+- After wiring the practice-conditioned generator, a small capped split built from visible practice files already looks materially closer to the visible hard cases than the original synthetic-only set.
+- A smoke split using capped real practice seeds produced about `1762` groups with average boundary segment count around `46.9`, compared with roughly `24` in the earlier synthetic holdout.
+- The real visible non-convex practice files remain denser:
+- `practice_3`: about `71` boundary segments per scored query.
+- `practice_7`: about `70` boundary segments per scored query.
+
+### Method
+
+- Generalized the learning model format so the C++ runtime can load configurable MLP sizes instead of one fixed `32 -> 16` network.
+- Kept the feature definition unchanged so comparisons reflect model/data effects, not feature drift.
+- Trained on a practice-conditioned split with two MLP sizes:
+- baseline small MLP: default `32 -> 16`
+- larger MLP: `96 -> 48`
+
+### Experiment Summary
+
+- On the capped practice-conditioned holdout:
+- small MLP: `top1 ≈ 0.8757`, `top8 = 1`, `top24 = 1`, `errors = 0`
+- larger `96 -> 48` MLP: `top1 ≈ 0.9040`, `top8 = 1`, `top24 = 1`, `errors = 0`
+- On visible real practice files using the larger model through `TestSolver.cpp`:
+- `practice_3`: `topk_hit_rate = 1.0`, no fallback observed
+- `practice_7`: `topk_hit_rate ≈ 0.9939`
+- Final solver outputs remained identical to the current exact `Solution.cpp` on tested visible files.
+
+### Conclusion
+
+- The first clear accuracy gain came from combining more practice-shaped data with a larger MLP, not from changing the exact geometry path.
+- Package size is not a real blocker for this line of work; larger rankers still fit comfortably within the submission-side archive budget if they are ever embedded or shipped as optional experiment assets.
+
+### Next Decision
+
+- Continue prioritizing data realism over raw model width.
+- For the next iteration, prefer:
+- more practice-conditioned splits;
+- harder near-boundary augmentation around visible seeds;
+- then only modest additional model growth, rather than jumping immediately to very large networks.
