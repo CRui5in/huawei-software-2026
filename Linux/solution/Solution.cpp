@@ -1293,63 +1293,6 @@ struct GeneralSolver {
         return bestp - q;
     }
 
-    Pt refineBoundaryVectorAlongRay(const Pt& q, const Pt& base) const {
-        ld baseLen2 = norm2(base);
-        if (baseLen2 <= dedup_eps * dedup_eps) return base;
-
-        auto stateAt = [&](ld t) { return pointInUnion(q + base * t, bound_eps); };
-
-        ld hi = 1.0;
-        int hiState = stateAt(hi);
-        if (hiState == 1) return base;
-
-        for (int iter = 0; iter < 6 && hiState == 2; ++iter) {
-            hi *= 2.0;
-            hiState = stateAt(hi);
-        }
-        if (hiState == 2) return base;
-
-        static constexpr int coarseSteps = 24;
-        ld prev = 0.0;
-        int prevState = 2;
-        ld hit = hi;
-        int hitState = hiState;
-        bool found = false;
-
-        for (int i = 1; i <= coarseSteps; ++i) {
-            ld t = hi * (ld)i / (ld)coarseSteps;
-            int st = stateAt(t);
-            if (prevState == 2 && st != 2) {
-                prev = hi * (ld)(i - 1) / (ld)coarseSteps;
-                hit = t;
-                hitState = st;
-                found = true;
-                break;
-            }
-            prev = t;
-            prevState = st;
-        }
-
-        if (!found) {
-            prev = 0.0;
-            hit = hi;
-            hitState = hiState;
-            if (hitState == 2) return base;
-        }
-
-        ld lo = prev;
-        for (int iter = 0; iter < 40; ++iter) {
-            ld mid = (lo + hit) * 0.5;
-            int st = stateAt(mid);
-            if (st == 2) lo = mid;
-            else hit = mid;
-        }
-
-        ld bestT = hit;
-        if (fast_abs(bestT - 1.0) <= 1e-12) return base;
-        return base * bestT;
-    }
-
     void build(const vector<Pt>& A, const vector<Pt>& B) {
         auto partsA = buildConvexParts(A);
         auto partsB = buildConvexParts(B);
@@ -1387,7 +1330,6 @@ struct GeneralSolver {
     Pt solve(const Pt& q) const {
         if (pointInUnion(q, bound_eps) != 2) return {0, 0};
         Pt ans = nearestBoundaryVector(q);
-        ans = refineBoundaryVectorAlongRay(q, ans);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
         return ans;

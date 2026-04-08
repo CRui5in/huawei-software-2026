@@ -943,6 +943,53 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v1.5` as a more defensible hidden-correctness experiment than `v1.3`.
 - If the online score stays flat or drops again, stop local repair guessing and move primary effort to explicit hidden-style counterexample generation or practice-conditioned learning experiments.
 
+### Online Follow-up
+
+- The official online score for `v1.5` still dropped to `328800`, the same degraded level already seen with `v1.3`.
+- This is strong evidence that even same-direction query-time repair is too risky for the current solver.
+- The repeated pattern is now:
+- visible practice parity can still hold;
+- but hidden correctness degrades as soon as the query stage starts modifying the original exact nearest-boundary answer.
+
+### Updated Conclusion
+
+- Freeze the query-time answer semantics of `Solution.cpp` at the last stable online version.
+- Do not submit further versions that alter the final MTV after the main exact nearest-boundary computation, unless a real counterexample proves the change is necessary.
+- Shift innovative work away from answer modification and toward:
+- explicit hidden-style counterexample mining;
+- practice-conditioned learning tools that do not change the official exact answer path.
+
+## 2026-04-08 / v1.6
+
+### Goal
+
+- Restore the official submission candidate to the last online-stable score level after confirming that both `v1.3` and `v1.5` harmed hidden correctness.
+- Keep future innovation in side channels rather than in the final answer semantics of `Solution.cpp`.
+
+### Method
+
+- Reverted the active `Solution.cpp` candidate to the `v1.1`-style stable general solver behavior, removing the query-time same-direction refinement.
+- Left the broader repository-level experimental direction unchanged:
+- practice-conditioned data generation remains a candidate path for learning-assisted ranking experiments;
+- the official submission candidate itself returns to the last stable online behavior.
+
+### Experiment Summary
+
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no visible output differences were observed after the rollback.
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+
+### Result
+
+- The active submission candidate is once again aligned with the last online-stable `332360` score line.
+- This does not improve the score yet, but it prevents repeated submission of known-regressive query-time repair heuristics.
+
+### Next Decision
+
+- Treat the restored candidate as the frozen exact baseline.
+- Future score-seeking work should now prioritize:
+- practice-conditioned learning experiments in `Linux/ml/` and `TestSolver.cpp`;
+- or explicit hidden-style counterexample mining that can justify a provably safer geometry change.
+
 ## v1.5 Larger Practice-Shaped MLP
 
 ### Observation
