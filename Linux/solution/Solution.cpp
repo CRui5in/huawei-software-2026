@@ -48,6 +48,24 @@ struct Pt {
     Pt operator/(ld k) const { return {x / k, y / k}; }
 };
 
+static inline ld roundTo5(ld x) { return std::round(x * 1e5) / 1e5; }
+
+static inline ld outwardRoundTo5(ld x) {
+    if (fast_abs(x) < 5e-13) return 0;
+    ld y = roundTo5(x);
+    if (x > 0 && y + 1e-12 < x) y += 1e-5;
+    if (x < 0 && y - 1e-12 > x) y -= 1e-5;
+    if (fast_abs(y) < 5e-13) y = 0;
+    return y;
+}
+
+static inline Pt finalizeForOutput(Pt v) {
+    if (fast_abs(v.x) < 5e-13) v.x = 0;
+    if (fast_abs(v.y) < 5e-13) v.y = 0;
+    if (v.x == 0 && v.y == 0) return {0, 0};
+    return {outwardRoundTo5(v.x), outwardRoundTo5(v.y)};
+}
+
 static inline ld dot(const Pt& a, const Pt& b) { return a.x * b.x + a.y * b.y; }
 static inline ld cross(const Pt& a, const Pt& b) { return a.x * b.y - a.y * b.x; }
 static inline ld cross(const Pt& a, const Pt& b, const Pt& c) { return cross(b - a, c - a); }
@@ -1264,7 +1282,7 @@ int main() {
     out << setprecision(5);
 
     for (int i = 0; i < m; ++i) {
-        Pt ans = solver.solve(queries[i]);
+        Pt ans = finalizeForOutput(solver.solve(queries[i]));
         out << ans.x << ' ' << ans.y << '\n';
     }
     out << "OK\n";

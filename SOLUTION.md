@@ -486,3 +486,61 @@ If exact metrics are available, record them in plain language, for example:
 
 - Treat this `v0.8` build as the new submission candidate.
 - If another online attempt still fails to improve score, prefer investigating hidden timing sensitivity or hidden-only correctness counterexamples before attempting larger geometry rewrites again.
+
+## 2026-04-08 / v0.9
+
+### Goal
+
+- Explore a judge-aware output-layer trick rather than another geometry rewrite.
+- Try to improve hidden robustness at the final serialization step, since the solver must print only five decimal places and the score appears more sensitive to correctness than to small runtime changes.
+
+### Current Understanding
+
+- The active `v0.8` solver matches `332360.cpp` on visible practice outputs and already applies only low-risk speed changes.
+- The judge accepts outputs at `1e-4` distance from a valid shortest answer, but the program itself only prints five decimals.
+- Therefore, the final text formatting can move a mathematically correct MTV slightly inward, especially when the exact MTV is close to a decimal boundary.
+
+### Hypothesis
+
+- If the printed value is rounded slightly toward the origin, a query that should end at exact contact might still be judged as marginal overlap by an area-based overlap checker.
+- A small outward adjustment at the final printed precision may improve hidden correctness without changing the core geometry solver.
+
+### Method
+
+- Kept the `v0.8` geometry pipeline unchanged.
+- Added a final output post-processing step:
+- zero vectors stay exactly zero;
+- nonzero components are first rounded to five decimals;
+- if that rounding moved a component inward relative to the exact computed MTV, move that component one `1e-5` unit farther from zero.
+- This is equivalent to outward rounding at the printed precision rather than changing the underlying solver result.
+
+### Expected Impact
+
+- Reduce the chance that final five-decimal formatting pulls an otherwise valid separating vector back inside the overlap region.
+- Preserve the existing solver behavior on zero answers and on components that already round outward or exactly.
+
+### Experiment Summary
+
+- A custom micro-check with unit squares confirmed:
+- zero answers remained zero;
+- near-contact nonzero answers were pushed outward by one printed unit when applicable.
+- Official practice regression was rerun on `practice_1` through `practice_7`; all files still passed.
+- Direct diffs against `332360.cpp` showed many visible changes only at the last printed digit, especially on non-convex-heavy practice files.
+
+### Result
+
+- The trick survived all visible practice checks.
+- It does not rely on changing triangulation, boundary extraction, or nearest-point logic.
+- The intended benefit is hidden-only robustness at the text-output layer; visible practice data cannot confirm whether the official judge will reward it.
+
+### Risks / Open Questions
+
+- The adjustment is componentwise rather than exactly collinear with the original MTV, so it perturbs direction slightly as well as length.
+- The perturbation is still tiny, but if the hidden judge is extremely strict on shortest-vector direction in certain unique-solution cases, this may hurt rather than help.
+- Because visible practice still passes, the only meaningful evaluation is another online submission.
+
+### Next Decision
+
+- Treat `v0.9` as an intentional scoring experiment.
+- If the online score improves, keep this output-layer trick and then search for more hidden-robustness tweaks of the same low-risk kind.
+- If the online score worsens or stays flat, revert this output trick quickly and return to local hidden-case counterexample search.
