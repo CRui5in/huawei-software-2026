@@ -608,3 +608,77 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v1.0` as the first real “geometry recognition” candidate beyond convex-vs-general.
 - If online score improves, continue exploring narrowly scoped geometry-based dispatch additions.
 - If online score stays flat, switch focus from new dispatch logic to explicit hidden-style counterexample generation.
+
+## 2026-04-08 / v1.1
+
+### Goal
+
+- Test the idea of “fill first, then solve” without changing the original polygons themselves.
+- Apply that idea only in translation space: make the overlap-region boundary come from the filled union of convex Minkowski cells rather than from owner-cell-local boundary guesses.
+
+### Current Understanding
+
+- Directly filling the input polygons, for example by taking a convex hull or smoothing away narrow concavities, would change the true shortest MTV and is therefore unsafe for this problem.
+- The more promising place to “fill” is the union of convex Minkowski cells built inside the general solver.
+- The existing general boundary extraction still depended on per-cell ownership:
+- split each cell edge by intersections;
+- keep a subsegment if its midpoint looked like a union boundary point and an outward probe escaped other cells.
+- That local owner-based test is plausible but still heuristic on highly fragmented unions with many internal duplicates or pseudo-boundaries.
+
+### Hypothesis
+
+- If all cell edges are first split into atomic subsegments, then those atomic segments can be treated as a planar arrangement skeleton.
+- A segment should be a true union boundary exactly when the two sides of a tiny neighborhood around its midpoint lie on different union sides:
+- one side strictly inside the union;
+- the other side outside the union.
+- This should be closer to a real “filled union” interpretation than the previous owner-cell outward-probe rule.
+
+### Method
+
+- Kept the convex SAT path unchanged.
+- Kept convex-part decomposition, cell deduplication, containment pruning, and nearest-boundary BVH unchanged.
+- Refactored general boundary preprocessing into two layers:
+- first collect all convex-cell edges and all intersection split parameters;
+- then build atomic subsegments from those split edges.
+- Added a new filled-union boundary extractor:
+- canonicalize and deduplicate atomic segments geometrically;
+- for each unique atomic segment, probe both sides of its midpoint along the segment normal;
+- classify the segment as a boundary only if one side is strictly inside the union and the other side is outside the union.
+- Kept the old owner-cell midpoint/outward-probe extractor as a fallback only when the new filled-union extractor returns no boundary at all.
+
+### Expected Impact
+
+- Reduce the chance that internal duplicate cell edges or pseudo-boundaries survive into the final boundary set on highly irregular overlap regions.
+- Preserve true outer boundaries and hole boundaries without altering the original polygons or the core query logic.
+- Stay lower risk than a full arrangement-face reconstruction because the change is confined to boundary classification after exact segment splitting.
+
+### Experiment Summary
+
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no visible output differences were observed.
+- Observed total times for the updated build on the seven practice files were approximately:
+- `practice_1`: 6.76 ms
+- `practice_2`: 6.95 ms
+- `practice_3`: 8.74 ms
+- `practice_4`: 6.92 ms
+- `practice_5`: 7.59 ms
+- `practice_6`: 8.05 ms
+- `practice_7`: 7.76 ms
+
+### Result
+
+- The new “filled union” boundary extractor survived all visible practice checks without changing any visible answers relative to `332360.cpp`.
+- This makes it a plausible hidden-correctness experiment: the boundary extraction semantics changed, but the visible dataset did not contradict the new interpretation.
+- The timing remains well within the local practice regime and did not show any alarming regression.
+
+### Risks / Open Questions
+
+- The new method still relies on local two-sided probing rather than a fully explicit arrangement-face construction, so it remains an approximation to exact face filling rather than the full planar-graph solution.
+- Visible practice parity is encouraging but cannot prove that hidden correctness improves.
+- Because no visible outputs changed, the only meaningful evaluation remains online score movement or later hidden-style counterexample search.
+
+### Next Decision
+
+- Treat `v1.1` as a correctness-oriented experiment in translation-space boundary filling.
+- If online score improves, continue with this line of “union semantics first” refinements.
+- If online score stays flat, the next step should be to search explicitly for hidden-style counterexamples that distinguish the old owner-probe boundary logic from the new filled-union boundary logic.

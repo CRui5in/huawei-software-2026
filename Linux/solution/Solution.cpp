@@ -543,6 +543,23 @@ struct Segment {
     Box box;
 };
 
+static inline bool segmentLess(const Segment& a, const Segment& b) {
+    if (lexPt(a.a, b.a)) return true;
+    if (lexPt(b.a, a.a)) return false;
+    return lexPt(a.b, b.b);
+}
+
+static inline bool sameSegment(const Segment& a, const Segment& b) {
+    return samePt(a.a, b.a) && samePt(a.b, b.b);
+}
+
+static inline void canonicalizeSegment(Segment& s) {
+    if (lexPt(s.b, s.a)) std::swap(s.a, s.b);
+    s.box = Box();
+    s.box.add(s.a);
+    s.box.add(s.b);
+}
+
 struct EdgeInfo {
     Pt a;
     Pt b;
@@ -937,10 +954,8 @@ struct GeneralSolver {
         return dx * dx + dy * dy;
     }
 
-    vector<Segment> buildBoundarySegments() const {
-        if (cells.empty()) return {};
-
-        vector<EdgeInfo> edges;
+    void collectSplitEdgeParams(vector<EdgeInfo>& edges, vector<vector<ld>>& params) const {
+        edges.clear();
         edges.reserve(cells.size() * 5);
 
         for (int cid = 0; cid < (int)cells.size(); ++cid) {
@@ -964,9 +979,7 @@ struct GeneralSolver {
         }
 
         int E = (int)edges.size();
-        if (E == 0) return {};
-
-        vector<vector<ld>> params(E);
+        params.assign(E, {});
         for (int i = 0; i < E; ++i) {
             params[i].push_back(0);
             params[i].push_back(1);
@@ -1036,6 +1049,16 @@ struct GeneralSolver {
                 }
             }
         }
+    }
+
+    vector<Segment> buildBoundarySegmentsOwnerProbe() const {
+        if (cells.empty()) return {};
+
+        vector<EdgeInfo> edges;
+        vector<vector<ld>> params;
+        collectSplitEdgeParams(edges, params);
+        int E = (int)edges.size();
+        if (E == 0) return {};
 
         vector<Segment> out;
         out.reserve(E * 2);
@@ -1083,6 +1106,90 @@ struct GeneralSolver {
         }
 
         return out;
+    }
+
+    vector<Segment> buildBoundarySegmentsFilled() const {
+        if (cells.empty()) return {};
+
+        vector<EdgeInfo> edges;
+        vector<vector<ld>> params;
+        collectSplitEdgeParams(edges, params);
+        int E = (int)edges.size();
+        if (E == 0) return {};
+
+        vector<Segment> atoms;
+        atoms.reserve(E * 2);
+
+        for (int i = 0; i < E; ++i) {
+            auto& ts = params[i];
+            std::sort(ts.begin(), ts.end());
+
+            vector<ld> us;
+            us.reserve(ts.size());
+            for (ld t : ts) {
+                if (us.empty() || fast_abs(t - us.back()) > dedup_eps) us.push_back(t);
+            }
+
+            Pt dir = edges[i].b - edges[i].a;
+            for (int k = 0; k + 1 < (int)us.size(); ++k) {
+                ld l = us[k];
+                ld r = us[k + 1];
+                if (r - l <= dedup_eps) continue;
+
+                Segment seg;
+                seg.a = edges[i].a + dir * l;
+                seg.b = edges[i].a + dir * r;
+                if (dist2(seg.a, seg.b) <= dedup_eps * dedup_eps) continue;
+                canonicalizeSegment(seg);
+                atoms.push_back(seg);
+            }
+        }
+
+        if (atoms.empty()) return {};
+
+        std::sort(atoms.begin(), atoms.end(), segmentLess);
+        atoms.erase(std::unique(atoms.begin(), atoms.end(), sameSegment), atoms.end());
+
+        vector<Segment> out;
+        out.reserve(atoms.size());
+
+        ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
+        ld delta = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-8));
+
+        auto sideState = [&](const Pt& mid, const Pt& normal, ld sign) {
+            static constexpr array<ld, 6> scales = {1.0, 0.5, 2.0, 0.25, 4.0, 8.0};
+            for (ld scale : scales) {
+                Pt probe = mid + normal * (sign * delta * scale);
+                int st = pointInUnion(probe, sep_eps);
+                if (st != 1) return st;
+            }
+            return 1;
+        };
+
+        for (const auto& seg : atoms) {
+            Pt d = seg.b - seg.a;
+            ld len = std::sqrt(std::max<ld>(0, norm2(d)));
+            if (len <= dedup_eps) continue;
+
+            Pt mid = (seg.a + seg.b) * 0.5;
+            int midState = pointInUnion(mid, bound_eps);
+            if (midState == 0) continue;
+
+            Pt n = {-d.y / len, d.x / len};
+            int leftState = sideState(mid, n, 1.0);
+            int rightState = sideState(mid, n, -1.0);
+            if ((leftState == 2 && rightState == 0) || (leftState == 0 && rightState == 2)) {
+                out.push_back(seg);
+            }
+        }
+
+        return out;
+    }
+
+    vector<Segment> buildBoundarySegments() const {
+        vector<Segment> filled = buildBoundarySegmentsFilled();
+        if (!filled.empty() || cells.empty()) return filled;
+        return buildBoundarySegmentsOwnerProbe();
     }
 
     int buildSegBVH(int l, int r) {
