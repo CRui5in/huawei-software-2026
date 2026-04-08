@@ -2,15 +2,18 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <deque>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <sstream>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 using std::array;
@@ -23,6 +26,7 @@ using std::string;
 using std::vector;
 
 using ld = double;
+using SteadyClock = std::chrono::steady_clock;
 
 // Epsilon roles:
 // - dedup_eps: point/parameter deduplication and canonicalization.
@@ -33,6 +37,26 @@ static constexpr ld sep_eps = 1e-10;
 static constexpr ld bound_eps = 5e-10;
 
 static inline ld fast_abs(ld x) { return x < 0 ? -x : x; }
+
+static inline bool localProfileEnabled() {
+    static const bool enabled = []() {
+        const char* env = std::getenv("HUAWEI_PROFILE");
+        return env != nullptr && env[0] != '\0' && env[0] != '0';
+    }();
+    return enabled;
+}
+
+static inline bool localForceGeneralEnabled() {
+    static const bool enabled = []() {
+        const char* env = std::getenv("HUAWEI_FORCE_GENERAL");
+        return env != nullptr && env[0] != '\0' && env[0] != '0';
+    }();
+    return enabled;
+}
+
+static inline double elapsedMs(const SteadyClock::time_point& t0) {
+    return std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
+}
 
 struct Pt {
     ld x = 0;
@@ -217,7 +241,8 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
     }
 
     vector<int> prv(n), nxt(n);
-    vector<char> alive(n, 1), reflex(n, 0);
+    vector<char> alive(n, 1), reflex(n, 0), ear(n, 0);
+    std::deque<int> earQueue;
     for (int i = 0; i < n; ++i) {
         prv[i] = (i - 1 + n) % n;
         nxt[i] = (i + 1) % n;
@@ -249,35 +274,56 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
         return true;
     };
 
+    auto refreshEar = [&](int i) {
+        if (!alive[i]) {
+            ear[i] = 0;
+            return;
+        }
+        ear[i] = isEar(i) ? 1 : 0;
+        if (ear[i]) earQueue.push_back(i);
+    };
+
     for (int i = 0; i < n; ++i) refreshReflex(i);
+    for (int i = 0; i < n; ++i) refreshEar(i);
 
     int aliveCount = n;
     int guard = 0;
-    int cursor = 0;
     tris.reserve(n - 2);
 
     while (aliveCount > 3 && guard < n * n * 6) {
         bool cut = false;
-        int start = cursor;
-        for (int step = 0; step < n; ++step) {
-            int i = (start + step) % n;
+        while (!earQueue.empty()) {
+            int i = earQueue.front();
+            earQueue.pop_front();
             if (!alive[i]) continue;
-            if (!isEar(i)) continue;
-
+            if (!ear[i]) continue;
+            if (!isEar(i)) {
+                ear[i] = 0;
+                continue;
+            }
             int ip = prv[i];
             int in = nxt[i];
             tris.push_back({poly[ip], poly[i], poly[in]});
 
             alive[i] = 0;
+            ear[i] = 0;
             nxt[ip] = in;
             prv[in] = ip;
             --aliveCount;
 
             refreshReflex(ip);
             refreshReflex(in);
-            cursor = in;
+            refreshEar(ip);
+            refreshEar(in);
             cut = true;
             break;
+        }
+        if (!cut) {
+            for (int i = 0; i < n; ++i) {
+                if (!alive[i]) continue;
+                refreshReflex(i);
+                refreshEar(i);
+            }
         }
         if (!cut) break;
         ++guard;
@@ -302,6 +348,161 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
         }
     }
     return tris;
+}
+
+static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
+    vector<Pt> poly = {tri[0], tri[1], tri[2]};
+    if (polygonArea2(poly) < 0) std::reverse(poly.begin(), poly.end());
+    rotateToCanonicalStart(poly);
+    return poly;
+}
+
+static bool shareFullEdge(const vector<Pt>& a, const vector<Pt>& b) {
+    int na = (int)a.size();
+    int nb = (int)b.size();
+    for (int i = 0; i < na; ++i) {
+        Pt a0 = a[i];
+        Pt a1 = a[(i + 1) % na];
+        for (int j = 0; j < nb; ++j) {
+            Pt b0 = b[j];
+            Pt b1 = b[(j + 1) % nb];
+            if (samePt(a0, b1) && samePt(a1, b0)) return true;
+        }
+    }
+    return false;
+}
+
+static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, vector<Pt>& merged) {
+    if (!shareFullEdge(a, b)) return false;
+
+    vector<Pt> pts = a;
+    pts.insert(pts.end(), b.begin(), b.end());
+    merged = convexHull(std::move(pts));
+    if (merged.size() < 3) return false;
+
+    ld areaA = fast_abs(polygonArea2(a)) * 0.5;
+    ld areaB = fast_abs(polygonArea2(b)) * 0.5;
+    ld areaMerged = fast_abs(polygonArea2(merged)) * 0.5;
+    ld tol = 1e-9 * std::max<ld>(1.0, std::max(areaMerged, areaA + areaB));
+    return fast_abs(areaMerged - (areaA + areaB)) <= tol;
+}
+
+struct EdgeKey {
+    long long ax = 0;
+    long long ay = 0;
+    long long bx = 0;
+    long long by = 0;
+
+    bool operator==(const EdgeKey& o) const {
+        return ax == o.ax && ay == o.ay && bx == o.bx && by == o.by;
+    }
+};
+
+struct EdgeKeyHash {
+    std::size_t operator()(const EdgeKey& k) const noexcept {
+        std::size_t h = (std::size_t)k.ax;
+        auto mix = [&](std::uint64_t v) {
+            h ^= (std::size_t)v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        };
+        mix((std::uint64_t)k.ay);
+        mix((std::uint64_t)k.bx);
+        mix((std::uint64_t)k.by);
+        return h;
+    }
+};
+
+static inline long long quantizeCoord(ld x) {
+    static constexpr ld sigStep = 1e-9;
+    return std::llround(x / sigStep);
+}
+
+static EdgeKey makeEdgeKey(const Pt& a, const Pt& b) {
+    long long ax = quantizeCoord(a.x);
+    long long ay = quantizeCoord(a.y);
+    long long bx = quantizeCoord(b.x);
+    long long by = quantizeCoord(b.y);
+    if (ax > bx || (ax == bx && ay > by)) {
+        std::swap(ax, bx);
+        std::swap(ay, by);
+    }
+    return {ax, ay, bx, by};
+}
+
+static vector<vector<Pt>> mergeConvexPartsByAdjacency(const vector<array<Pt, 3>>& tris) {
+    if (tris.empty()) return {};
+    if (tris.size() == 1) return {triangleToPolygon(tris[0])};
+
+    vector<vector<Pt>> parts;
+    parts.reserve(tris.size());
+    for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
+
+    int n = (int)parts.size();
+    vector<vector<int>> neighbors(n);
+    std::unordered_map<EdgeKey, int, EdgeKeyHash> edgeOwner;
+    edgeOwner.reserve(n * 4 + 1);
+
+    for (int i = 0; i < n; ++i) {
+        for (int e = 0; e < 3; ++e) {
+            EdgeKey key = makeEdgeKey(parts[i][e], parts[i][(e + 1) % 3]);
+            auto it = edgeOwner.find(key);
+            if (it == edgeOwner.end()) {
+                edgeOwner.emplace(key, i);
+            } else {
+                int j = it->second;
+                neighbors[i].push_back(j);
+                neighbors[j].push_back(i);
+            }
+        }
+    }
+
+    std::deque<std::pair<int, int>> work;
+    for (int i = 0; i < n; ++i) {
+        for (int j : neighbors[i]) {
+            if (i < j) work.push_back({i, j});
+        }
+    }
+
+    vector<char> alive(n, 1);
+    while (!work.empty()) {
+        auto [i, j] = work.front();
+        work.pop_front();
+        if (!alive[i] || !alive[j]) continue;
+        if (!shareFullEdge(parts[i], parts[j])) continue;
+
+        vector<Pt> merged;
+        if (!tryMergeConvexParts(parts[i], parts[j], merged)) continue;
+
+        alive[j] = 0;
+        parts[i] = std::move(merged);
+
+        vector<int> cand = neighbors[i];
+        cand.insert(cand.end(), neighbors[j].begin(), neighbors[j].end());
+        neighbors[i].clear();
+
+        for (int nb : cand) {
+            if (!alive[nb] || nb == i || nb == j) continue;
+            if (!shareFullEdge(parts[i], parts[nb])) continue;
+            neighbors[i].push_back(nb);
+            neighbors[nb].push_back(i);
+            if (i < nb) work.push_back({i, nb});
+            else work.push_back({nb, i});
+        }
+    }
+
+    vector<vector<Pt>> merged;
+    merged.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        if (alive[i]) merged.push_back(std::move(parts[i]));
+    }
+    return merged;
+}
+
+static vector<vector<Pt>> decomposeToConvexParts(const vector<Pt>& poly) {
+    if (poly.size() < 3) return {};
+    if (isConvexCCW(poly)) return {poly};
+
+    auto tris = triangulateEarClipping(poly);
+    return mergeConvexPartsByAdjacency(tris);
 }
 
 struct HalfPlane {
@@ -329,14 +530,54 @@ static void buildHalfPlanes(PolyCell& c) {
     }
 }
 
-static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb) {
-    vector<Pt> pts;
-    pts.reserve(9);
-    for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) pts.push_back(ta[i] - tb[j]);
+static vector<Pt> negatePolygon(vector<Pt> poly) {
+    for (auto& p : poly) {
+        p.x = -p.x;
+        p.y = -p.y;
+    }
+    if (polygonArea2(poly) < 0) std::reverse(poly.begin(), poly.end());
+    rotateToCanonicalStart(poly);
+    return poly;
+}
+
+static vector<Pt> minkowskiSumConvex(vector<Pt> a, vector<Pt> b) {
+    rotateToCanonicalStart(a);
+    rotateToCanonicalStart(b);
+
+    int n = (int)a.size();
+    int m = (int)b.size();
+    vector<Pt> res;
+    res.reserve(n + m + 1);
+    res.push_back(a[0] + b[0]);
+
+    int i = 0;
+    int j = 0;
+    while (i < n || j < m) {
+        bool advA = false;
+        bool advB = false;
+        if (i == n) {
+            advB = true;
+        } else if (j == m) {
+            advA = true;
+        } else {
+            Pt ea = a[(i + 1) % n] - a[i];
+            Pt eb = b[(j + 1) % m] - b[j];
+            ld cr = cross(ea, eb);
+            if (cr >= -sep_eps) advA = true;
+            if (cr <= sep_eps) advB = true;
+        }
+
+        if (advA) ++i;
+        if (advB) ++j;
+        res.push_back(a[i % n] + b[j % m]);
     }
 
-    vector<Pt> hull = convexHull(pts);
+    if (!res.empty()) res.pop_back();
+    return convexHull(std::move(res));
+}
+
+static PolyCell convexPairMinkowskiCell(const vector<Pt>& pa, const vector<Pt>& pb) {
+    vector<Pt> hull = minkowskiSumConvex(pa, negatePolygon(pb));
     PolyCell res;
     if (hull.size() >= 3) {
         ld a2 = polygonArea2(hull);
@@ -350,6 +591,63 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
         }
     }
     return res;
+}
+
+struct CellSignature {
+    int n = 0;
+    long long area = 0;
+    long long minx = 0;
+    long long maxx = 0;
+    long long miny = 0;
+    long long maxy = 0;
+    std::uint64_t edgeHash = 0;
+
+    bool operator==(const CellSignature& o) const {
+        return n == o.n && area == o.area && minx == o.minx && maxx == o.maxx && miny == o.miny &&
+               maxy == o.maxy && edgeHash == o.edgeHash;
+    }
+};
+
+struct CellSignatureHash {
+    std::size_t operator()(const CellSignature& s) const noexcept {
+        std::size_t h = (std::size_t)s.edgeHash;
+        auto mix = [&](std::uint64_t v) {
+            h ^= (std::size_t)v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        };
+        mix((std::uint64_t)(std::uint32_t)s.n);
+        mix((std::uint64_t)s.area);
+        mix((std::uint64_t)s.minx);
+        mix((std::uint64_t)s.maxx);
+        mix((std::uint64_t)s.miny);
+        mix((std::uint64_t)s.maxy);
+        return h;
+    }
+};
+
+static inline long long quantizeSignature(ld x) {
+    static constexpr ld sigStep = 1e-9;
+    return std::llround(x / sigStep);
+}
+
+static CellSignature buildCellSignature(const PolyCell& cell) {
+    CellSignature sig;
+    sig.n = (int)cell.p.size();
+    sig.area = quantizeSignature(cell.area);
+    sig.minx = quantizeSignature(cell.box.minx);
+    sig.maxx = quantizeSignature(cell.box.maxx);
+    sig.miny = quantizeSignature(cell.box.miny);
+    sig.maxy = quantizeSignature(cell.box.maxy);
+
+    std::uint64_t edgeHash = 1469598103934665603ull;
+    for (size_t i = 0; i < cell.p.size(); ++i) {
+        Pt e = cell.p[(i + 1) % cell.p.size()] - cell.p[i];
+        std::uint64_t dx = (std::uint64_t)quantizeSignature(e.x);
+        std::uint64_t dy = (std::uint64_t)quantizeSignature(e.y);
+        edgeHash ^= dx + 0x9e3779b97f4a7c15ull + (edgeHash << 6) + (edgeHash >> 2);
+        edgeHash ^= dy + 0x9e3779b97f4a7c15ull + (edgeHash << 6) + (edgeHash >> 2);
+    }
+    sig.edgeHash = edgeHash;
+    return sig;
 }
 
 static bool cellEquivalent(const PolyCell& a, const PolyCell& b) {
@@ -388,25 +686,39 @@ static bool cellHasStrictVertexInside(const PolyCell& small, const PolyCell& lar
     return false;
 }
 
-static vector<PolyCell> dedupExactCells(vector<PolyCell> cells) {
-    std::sort(cells.begin(), cells.end(), [](const PolyCell& a, const PolyCell& b) {
-        if (a.p.size() != b.p.size()) return a.p.size() < b.p.size();
-        if (fast_abs(a.area - b.area) > sep_eps) return a.area < b.area;
-        if (fast_abs(a.box.minx - b.box.minx) > bound_eps) return a.box.minx < b.box.minx;
-        if (fast_abs(a.box.miny - b.box.miny) > bound_eps) return a.box.miny < b.box.miny;
-        if (fast_abs(a.box.maxx - b.box.maxx) > bound_eps) return a.box.maxx < b.box.maxx;
-        if (fast_abs(a.box.maxy - b.box.maxy) > bound_eps) return a.box.maxy < b.box.maxy;
-        for (size_t i = 0; i < a.p.size(); ++i) {
-            if (fast_abs(a.p[i].x - b.p[i].x) > dedup_eps) return a.p[i].x < b.p[i].x;
-            if (fast_abs(a.p[i].y - b.p[i].y) > dedup_eps) return a.p[i].y < b.p[i].y;
-        }
-        return false;
-    });
+static bool cellHasStrictInteriorWitness(const PolyCell& small, const PolyCell& large) {
+    if (cellHasStrictVertexInside(small, large)) return true;
 
+    int n = (int)small.p.size();
+    for (int i = 0; i < n; ++i) {
+        Pt mid = (small.p[i] + small.p[(i + 1) % n]) * 0.5;
+        if (pointInConvexRobust(large, mid, bound_eps * 0.5) == 2) return true;
+    }
+
+    Pt centroid{0, 0};
+    for (const auto& v : small.p) centroid = centroid + v;
+    centroid = centroid / (ld)n;
+    return pointInConvexRobust(large, centroid, bound_eps * 0.5) == 2;
+}
+
+static vector<PolyCell> dedupExactCells(vector<PolyCell> cells) {
     vector<PolyCell> uniq;
     uniq.reserve(cells.size());
+    std::unordered_map<CellSignature, vector<int>, CellSignatureHash> buckets;
+    buckets.reserve(cells.size() * 2 + 1);
+
     for (auto& cell : cells) {
-        if (!uniq.empty() && cellEquivalent(uniq.back(), cell)) continue;
+        CellSignature sig = buildCellSignature(cell);
+        auto& bucket = buckets[sig];
+        bool dup = false;
+        for (int id : bucket) {
+            if (cellEquivalent(uniq[id], cell)) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        bucket.push_back((int)uniq.size());
         uniq.push_back(std::move(cell));
     }
     return uniq;
@@ -429,9 +741,7 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
             if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
             if (!cellContainedIn(cells[id], big)) continue;
 
-            ld areaTol = 1e-9 * std::max<ld>(1.0, std::max(big.area, cells[id].area));
-            if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
-                cellHasStrictVertexInside(cells[id], big)) {
+            if (cellEquivalent(cells[id], big) || cellHasStrictInteriorWitness(cells[id], big)) {
                 contained = true;
                 break;
             }
@@ -445,6 +755,7 @@ struct Segment {
     Pt a;
     Pt b;
     Box box;
+    int cellId = -1;
 };
 
 struct EdgeInfo {
@@ -841,7 +1152,99 @@ struct GeneralSolver {
         return dx * dx + dy * dy;
     }
 
-    vector<Segment> buildBoundarySegments() const {
+    ld probeDelta(const Pt& v) const {
+        ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
+        ld len = std::sqrt(std::max<ld>(0, norm2(v)));
+        ld delta = std::max<ld>(1e-9, diag * 1e-8);
+        if (len > dedup_eps) delta = std::min(delta, len * 0.25);
+        return std::min<ld>(1e-5, std::max<ld>(1e-10, delta));
+    }
+
+    bool isValidBoundaryVector(const Pt& q, const Pt& v) const {
+        ld len2 = norm2(v);
+        if (len2 <= dedup_eps) return false;
+
+        Pt target = q + v;
+        if (pointInUnion(target, bound_eps) == 2) return false;
+
+        ld len = std::sqrt(std::max<ld>(0, len2));
+        if (len <= dedup_eps) return false;
+        Pt dir = v / len;
+
+        bool boundarySeen = pointInUnion(target, bound_eps * 4) == 1;
+        for (ld mul : {1.0, 4.0}) {
+            ld delta = std::min(len * 0.5, probeDelta(v) * mul);
+            if (delta <= dedup_eps) continue;
+
+            Pt before = target - dir * delta;
+            Pt after = target + dir * delta;
+            int beforeState = pointInUnion(before, bound_eps);
+            int afterState = pointInUnion(after, bound_eps);
+            if (beforeState == 2 && afterState != 2) return true;
+            if (beforeState == 2 && pointInUnion(target, bound_eps * 8) != 2) boundarySeen = true;
+        }
+        return boundarySeen;
+    }
+
+    Pt fallbackBoundaryVector(const Pt& q, const Pt& seed) const {
+        ld best = std::numeric_limits<ld>::infinity();
+        Pt bestVec = seed;
+        if (isValidBoundaryVector(q, seed)) best = norm2(seed);
+
+        vector<std::pair<ld, int>> nearestSegs;
+        nearestSegs.reserve(4);
+        auto insertNearest = [&](ld d2, int idx) {
+            nearestSegs.push_back({d2, idx});
+            std::sort(nearestSegs.begin(), nearestSegs.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            if (nearestSegs.size() > 4) nearestSegs.pop_back();
+        };
+
+        for (int i = 0; i < (int)boundary.size(); ++i) {
+            Pt cand = nearestPointOnSegment(q, boundary[i].a, boundary[i].b);
+            ld d2 = dist2(q, cand);
+            insertNearest(d2, i);
+            if (d2 + dedup_eps < best) {
+                Pt v = cand - q;
+                if (isValidBoundaryVector(q, v)) {
+                    best = d2;
+                    bestVec = v;
+                }
+            }
+        }
+
+        vector<int> seenCells;
+        seenCells.reserve(4);
+        for (const auto& [d2, idx] : nearestSegs) {
+            (void)d2;
+            int cid = boundary[idx].cellId;
+            if (cid < 0) continue;
+            bool dup = false;
+            for (int seen : seenCells) {
+                if (seen == cid) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) continue;
+            seenCells.push_back(cid);
+
+            for (const auto& hp : cells[cid].hp) {
+                ld d = dot(hp.n, q) - hp.rhs;
+                if (d >= -bound_eps) continue;
+                Pt v = hp.n * (-d);
+                ld v2 = norm2(v);
+                if (v2 + dedup_eps >= best) continue;
+                if (!isValidBoundaryVector(q, v)) continue;
+                best = v2;
+                bestVec = v;
+            }
+        }
+
+        return bestVec;
+    }
+
+    vector<Segment> buildBoundarySegments(int* rawEdgeCount = nullptr, bool* usedGridOut = nullptr) const {
         if (cells.empty()) return {};
 
         vector<EdgeInfo> edges;
@@ -869,6 +1272,7 @@ struct GeneralSolver {
 
         int E = (int)edges.size();
         if (E == 0) return {};
+        if (rawEdgeCount) *rawEdgeCount = E;
 
         vector<vector<ld>> params(E);
         for (int i = 0; i < E; ++i) {
@@ -895,9 +1299,9 @@ struct GeneralSolver {
 
         size_t gridRefLimit = std::max<size_t>(50000, (size_t)E * 12);
         if (totalRefs <= gridRefLimit) {
-            std::unordered_set<std::uint64_t> seenPairs;
-            seenPairs.reserve((size_t)E * 6 + 16);
-
+            vector<std::uint64_t> pairKeys;
+            size_t pairKeyLimit = std::max<size_t>(120000, (size_t)E * 48);
+            bool overflow = false;
             for (const auto& bucket : edgeGrid.buckets) {
                 int m = (int)bucket.size();
                 for (int ii = 0; ii < m; ++ii) {
@@ -906,14 +1310,29 @@ struct GeneralSolver {
                         int j = bucket[jj];
                         int a = std::min(i, j);
                         int b = std::max(i, j);
-                        std::uint64_t key = (std::uint64_t)(std::uint32_t)a << 32 | (std::uint32_t)b;
-                        if (!seenPairs.insert(key).second) continue;
-                        processPair(i, j);
+                        pairKeys.push_back((std::uint64_t)(std::uint32_t)a << 32 | (std::uint32_t)b);
+                        if (pairKeys.size() > pairKeyLimit) {
+                            overflow = true;
+                            break;
+                        }
                     }
+                    if (overflow) break;
                 }
+                if (overflow) break;
             }
-            usedGrid = true;
+
+            if (!overflow) {
+                std::sort(pairKeys.begin(), pairKeys.end());
+                pairKeys.erase(std::unique(pairKeys.begin(), pairKeys.end()), pairKeys.end());
+                for (std::uint64_t key : pairKeys) {
+                    int i = (int)(key >> 32);
+                    int j = (int)(key & 0xffffffffu);
+                    processPair(i, j);
+                }
+                usedGrid = true;
+            }
         }
+        if (usedGridOut) *usedGridOut = usedGrid;
 
         if (!usedGrid) {
             vector<int> ord(E);
@@ -967,15 +1386,19 @@ struct GeneralSolver {
                 int midOtherState = pointInUnionExcept(mid, edges[i].cellId, bound_eps);
                 if (midOtherState == 2) continue;
 
-                Pt probe = mid + edges[i].outward * delta;
-                int probeState = pointInUnionExcept(probe, edges[i].cellId, bound_eps);
-                if (probeState != 0) continue;
+                Pt inward = mid - edges[i].outward * delta;
+                if (pointInConvexRobust(cells[edges[i].cellId], inward, bound_eps) != 2) continue;
+                if (pointInUnion(inward, bound_eps) != 2) continue;
+
+                Pt outward = mid + edges[i].outward * delta;
+                if (pointInUnion(outward, bound_eps) != 0) continue;
 
                 Segment seg;
                 seg.a = s;
                 seg.b = t;
                 seg.box.add(s);
                 seg.box.add(t);
+                seg.cellId = edges[i].cellId;
                 out.push_back(seg);
             }
         }
@@ -1085,20 +1508,30 @@ struct GeneralSolver {
     }
 
     void build(const vector<Pt>& A, const vector<Pt>& B) {
-        auto trisA = triangulateEarClipping(A);
-        auto trisB = triangulateEarClipping(B);
+        auto totalStart = SteadyClock::now();
+        auto stageStart = totalStart;
+
+        auto partsA = decomposeToConvexParts(A);
+        auto partsB = decomposeToConvexParts(B);
+        double decomposeMs = elapsedMs(stageStart);
+
+        stageStart = SteadyClock::now();
 
         vector<PolyCell> raw;
-        raw.reserve(trisA.size() * trisB.size());
-        for (const auto& ta : trisA) {
-            for (const auto& tb : trisB) {
-                PolyCell cell = triMinkowskiCell(ta, tb);
+        raw.reserve(partsA.size() * partsB.size());
+        for (const auto& pa : partsA) {
+            for (const auto& pb : partsB) {
+                PolyCell cell = convexPairMinkowskiCell(pa, pb);
                 if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
             }
         }
+        double rawCellsMs = elapsedMs(stageStart);
 
+        stageStart = SteadyClock::now();
         raw = dedupExactCells(std::move(raw));
+        int dedupCount = (int)raw.size();
         cells = pruneContainedCells(std::move(raw));
+        double pruneMs = elapsedMs(stageStart);
 
         unionBox = Box();
         for (const auto& c : cells) {
@@ -1114,13 +1547,42 @@ struct GeneralSolver {
         for (int i = 0; i < (int)cells.size(); ++i) cellGrid.addBox(cells[i].box, i);
         stampCell.assign(cells.size(), 0);
 
-        boundary = buildBoundarySegments();
+        stageStart = SteadyClock::now();
+        int rawEdgeCount = 0;
+        bool usedGrid = false;
+        boundary = buildBoundarySegments(&rawEdgeCount, &usedGrid);
         buildSegBVHIndex();
+        double boundaryMs = elapsedMs(stageStart);
+
+        if (localProfileEnabled()) {
+            std::cerr << "[profile] general.build "
+                      << "partsA=" << partsA.size() << ' '
+                      << "partsB=" << partsB.size() << ' '
+                      << "pairCells=" << (partsA.size() * partsB.size()) << ' '
+                      << "dedupCells=" << dedupCount << ' '
+                      << "finalCells=" << cells.size() << ' '
+                      << "rawEdges=" << rawEdgeCount << ' '
+                      << "boundarySegs=" << boundary.size() << ' '
+                      << "bvhNodes=" << segTree.size() << ' '
+                      << "edgeGrid=" << (usedGrid ? 1 : 0) << ' '
+                      << "decompose_ms=" << decomposeMs << ' '
+                      << "cells_ms=" << rawCellsMs << ' '
+                      << "prune_ms=" << pruneMs << ' '
+                      << "boundary_ms=" << boundaryMs << ' '
+                      << "total_ms=" << elapsedMs(totalStart) << '\n';
+        }
     }
 
     Pt solve(const Pt& q) const {
         if (pointInUnion(q, bound_eps) != 2) return {0, 0};
         Pt ans = nearestBoundaryVector(q);
+        Pt target = q + ans;
+        int targetState = pointInUnion(target, bound_eps);
+        bool suspicious = (targetState == 2);
+        if (!suspicious && targetState == 0) {
+            if (pointInUnion(target, bound_eps * 8) == 0) suspicious = true;
+        }
+        if (suspicious) ans = fallbackBoundaryVector(q, ans);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
         return ans;
@@ -1133,6 +1595,8 @@ struct Solver {
     GeneralSolver general;
 
     void build(vector<Pt> A, vector<Pt> B) {
+        auto totalStart = SteadyClock::now();
+
         // Stage 1: cleanup and orientation.
         A = cleanPolygon(A);
         B = cleanPolygon(B);
@@ -1141,11 +1605,19 @@ struct Solver {
         if (polygonArea2(B) < 0) std::reverse(B.begin(), B.end());
 
         // Stage 2: choose query pipeline.
-        convexMode = isConvexCCW(A) && isConvexCCW(B);
+        convexMode = !localForceGeneralEnabled() && isConvexCCW(A) && isConvexCCW(B);
 
         // Stage 3: preprocess query structures.
         if (convexMode) convex.build(A, B);
         else general.build(A, B);
+
+        if (localProfileEnabled()) {
+            std::cerr << "[profile] solver.build "
+                      << "mode=" << (convexMode ? "convex" : "general") << ' '
+                      << "vertsA=" << A.size() << ' '
+                      << "vertsB=" << B.size() << ' '
+                      << "total_ms=" << elapsedMs(totalStart) << '\n';
+        }
     }
 
     Pt solve(const Pt& q) const {
@@ -1200,13 +1672,21 @@ int main() {
     out << m << '\n';
     out << setprecision(5);
 
+    auto queryStart = SteadyClock::now();
     for (int i = 0; i < m; ++i) {
         Pt ans = solver.solve(queries[i]);
         out << ans.x << ' ' << ans.y << '\n';
     }
+    double queryMs = elapsedMs(queryStart);
     out << "OK\n";
 
     cout << out.str();
     if (interactive) cout.flush();
+    if (localProfileEnabled()) {
+        std::cerr << "[profile] queries "
+                  << "count=" << m << ' '
+                  << "total_ms=" << queryMs << ' '
+                  << "avg_us=" << (m == 0 ? 0.0 : queryMs * 1000.0 / m) << '\n';
+    }
     return 0;
 }
