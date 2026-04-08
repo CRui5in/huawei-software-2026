@@ -1293,6 +1293,97 @@ struct GeneralSolver {
         return bestp - q;
     }
 
+    void collectContainingCellCandidates(const Pt& q, vector<Pt>& candPts) const {
+        if (cells.empty()) return;
+
+        auto emitCellEdges = [&](int id) {
+            const auto& poly = cells[id].p;
+            int n = (int)poly.size();
+            for (int i = 0; i < n; ++i) {
+                Pt cand = nearestPointOnSegment(q, poly[i], poly[(i + 1) % n]);
+                candPts.push_back(cand);
+            }
+        };
+
+        ++curStampCell;
+        if (curStampCell == std::numeric_limits<int>::max()) {
+            std::fill(stampCell.begin(), stampCell.end(), 0);
+            curStampCell = 1;
+        }
+
+        if (cellGrid.ready) {
+            int ix = cellGrid.clampX(q.x);
+            int iy = cellGrid.clampY(q.y);
+            for (int ptr = cellGrid.head[cellGrid.id(ix, iy)]; ptr != -1; ptr = cellGrid.next_node[ptr]) {
+                int id = cellGrid.val[ptr];
+                if (stampCell[id] == curStampCell) continue;
+                stampCell[id] = curStampCell;
+                if (pointInConvexRobust(cells[id], q, bound_eps) != 0) emitCellEdges(id);
+            }
+            return;
+        }
+
+        for (int id = 0; id < (int)cells.size(); ++id) {
+            if (pointInConvexRobust(cells[id], q, bound_eps) != 0) emitCellEdges(id);
+        }
+    }
+
+    bool candidateLeavesInterior(const Pt& q, const Pt& p) const {
+        if (pointInUnion(p, bound_eps) == 2) return false;
+
+        Pt v = p - q;
+        ld d2 = norm2(v);
+        if (d2 <= dedup_eps * dedup_eps) return false;
+
+        ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
+        ld delta = std::min<ld>(1e-6, std::max<ld>(5e-9, diag * 5e-9));
+        Pt dir = v / std::sqrt(d2);
+        static constexpr array<ld, 5> scales = {1.0, 0.5, 2.0, 4.0, 8.0};
+
+        for (ld scale : scales) {
+            Pt probe = p + dir * (delta * scale);
+            int st = pointInUnion(probe, sep_eps);
+            if (st == 0) return true;
+            if (st == 2) return false;
+        }
+        return true;
+    }
+
+    Pt refineBoundaryVector(const Pt& q, const Pt& base) const {
+        if (candidateLeavesInterior(q, q + base)) return base;
+
+        vector<Pt> candPts;
+        candPts.reserve(48);
+        candPts.push_back(q + base);
+        collectContainingCellCandidates(q, candPts);
+        if (candPts.empty()) return base;
+
+        std::sort(candPts.begin(), candPts.end(), [](const Pt& a, const Pt& b) { return lexPt(a, b); });
+        vector<Pt> uniq;
+        uniq.reserve(candPts.size());
+        for (const auto& p : candPts) {
+            if (uniq.empty() || !samePt(uniq.back(), p)) uniq.push_back(p);
+        }
+
+        Pt best = base;
+        ld bestD2 = std::numeric_limits<ld>::infinity();
+        bool bestLegal = false;
+
+        for (const auto& p : uniq) {
+            if (!candidateLeavesInterior(q, p)) continue;
+            Pt v = p - q;
+            ld d2 = norm2(v);
+            ld tol = 1e-12 * std::max<ld>(1.0, std::max(bestD2, d2));
+            if (!bestLegal || d2 + tol < bestD2) {
+                best = v;
+                bestD2 = d2;
+                bestLegal = true;
+            }
+        }
+
+        return bestLegal ? best : base;
+    }
+
     void build(const vector<Pt>& A, const vector<Pt>& B) {
         auto partsA = buildConvexParts(A);
         auto partsB = buildConvexParts(B);
@@ -1330,6 +1421,7 @@ struct GeneralSolver {
     Pt solve(const Pt& q) const {
         if (pointInUnion(q, bound_eps) != 2) return {0, 0};
         Pt ans = nearestBoundaryVector(q);
+        ans = refineBoundaryVector(q, ans);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
         return ans;

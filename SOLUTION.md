@@ -682,3 +682,156 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v1.1` as a correctness-oriented experiment in translation-space boundary filling.
 - If online score improves, continue with this line of “union semantics first” refinements.
 - If online score stays flat, the next step should be to search explicitly for hidden-style counterexamples that distinguish the old owner-probe boundary logic from the new filled-union boundary logic.
+
+### Online Follow-up
+
+- The official online score for `v1.1` did not decrease, but it also did not improve over `332360`.
+- This weakens the hypothesis that the current main hidden error mode is caused by owner-probe boundary extraction on highly fragmented Minkowski-cell unions.
+- The practical implication is that further blind boundary-semantics rewrites are unlikely to be the highest-value next step.
+- The next useful work should shift toward explicit counterexample mining or a provably different candidate-selection strategy rather than another local reinterpretation of the same union boundary.
+
+## 2026-04-08 / v1.2
+
+### Goal
+
+- Add a C++-only learning-assistance framework without disturbing the main single-file submission candidate.
+- Keep the exact geometry solver as the source of truth while making it possible to generate data, train a compact ranker, and test model-guided candidate ordering.
+
+### Current Understanding
+
+- The current `Solution.cpp` already provides a strong exact teacher for both preprocessing and query answers.
+- The non-convex path exposes a usable intermediate object for learning:
+- the union boundary segment set in translation space.
+- That segment set is a better learning target than direct MTV regression because it allows exact geometric confirmation after ranking.
+- Correctness must remain the first constraint, so the first experimental solver should not replace the exact answer path.
+
+### Hypothesis
+
+- A small supervised MLP can learn to rank promising boundary segments from hand-crafted geometric features.
+- Even if the ranker is not yet trusted for final online answers, it is still useful if it can:
+- produce high top-k recall on exact-positive segments;
+- support offline timing experiments;
+- provide a safe migration path toward model-guided exact verification later.
+
+### Method
+
+- Kept `Linux/solution/Solution.cpp` unchanged as the official submission candidate.
+- Added `Linux/solution/TestSolver.cpp` as an experimental solver that:
+- preserves the same input/output protocol;
+- optionally loads a compact binary model through environment variables;
+- scores non-convex boundary segments for ranking statistics;
+- still returns the exact geometry answer from the current solver path.
+- Added a C++-only toolchain in `Linux/ml/`:
+- `GenerateDataset.cpp` generates synthetic non-convex overlap queries using the exact solver as teacher and labels boundary segments whose nearest projection matches the exact MTV;
+- `TrainModel.cpp` trains a small `20 -> 32 -> 16 -> 1` MLP with BCE and Adam;
+- `EvalModel.cpp` evaluates top-k recall, fallback rate, approximate ranked-vs-exact timing, and exact-answer agreement on held-out query groups.
+- Added compact binary formats for both datasets and model weights.
+
+### Expected Impact
+
+- Make learning experiments possible without compromising the current submission artifact.
+- Give a measurable offline signal for whether segment ranking is promising enough to justify a later exact-verified fast path.
+- Keep future integration risk low by separating the experimental solver from the official one.
+
+### Experiment Summary
+
+- `TestSolver.cpp`, `GenerateDataset.cpp`, `TrainModel.cpp`, and `EvalModel.cpp` all compiled successfully in the Linux toolchain.
+- `TestSolver.cpp` matched the current `Solution.cpp` exactly on `practice_1` through `practice_7` when no model was provided.
+- A small smoke-test synthetic dataset and model were generated locally.
+- On that tiny holdout set, the first model achieved:
+- top-24 recall `1.0`;
+- top-8 recall `0.875`;
+- zero exact-answer errors in the offline evaluation harness.
+- On `practice_3`, the model-enabled `TestSolver.cpp` still matched the exact `Solution.cpp` output and produced ranking statistics on stderr.
+
+### Result
+
+- The repository now contains a working C++ learning-assistance framework rather than only a design sketch.
+- The current experimental integration is deliberately conservative:
+- the model ranks candidates and logs quality signals;
+- the final returned answer still comes from the exact solver path.
+- This means the framework is useful today for data generation, training, and ranking-quality measurement, but not yet for guaranteed online speedups.
+
+### Risks / Open Questions
+
+- The present `TestSolver.cpp` integration does not yet use the ranker to shorten the exact answer path, so online runtime gains are not realized inside the experimental solver itself.
+- The synthetic dataset generator is still heuristic; hidden-style shapes may need more targeted generation later.
+- The first smoke-test model was intentionally small and trained on a tiny dataset, so its measured ranking quality is only a pipeline validation result, not a final performance claim.
+
+### Next Decision
+
+- Keep this learning framework as an experimental branch around the exact solver.
+- If larger synthetic datasets continue to show strong top-k recall, the next step should be a certified model-guided verification path that preserves exactness while reducing segment evaluations.
+- If ranking quality stays unstable on harder synthetic cases, shift effort from integration to better data generation and counterexample mining.
+
+## 2026-04-08 / v1.3
+
+### Goal
+
+- Add a low-risk fallback only for suspicious general-path queries, instead of rewriting the main solver again.
+- Try to repair hidden cases where the nearest boundary segment set is slightly wrong or incomplete, while keeping the visible output set unchanged.
+
+### Current Understanding
+
+- Repeated online experiments showed that broad structural rewrites can easily fail to move the score, and some larger rewrites already reduced it.
+- The safer working assumption is now:
+- keep the current exact pipeline as the default answer path;
+- only intervene when the default nearest-boundary MTV looks unreliable.
+- A natural secondary source of candidate MTVs already exists locally:
+- the edges of convex cells that actually contain the query point in translation space.
+
+### Hypothesis
+
+- If the default boundary-derived answer is wrong on a hidden edge case, then a nearby candidate projected from one of the containing convex cells may still land on the true union boundary.
+- A fallback that is activated only when the default answer fails a stricter local legality test may improve hidden correctness while keeping visible behavior stable.
+
+### Method
+
+- Kept the convex SAT path and the main general nearest-boundary path unchanged.
+- Added a stricter local legality check for a candidate MTV:
+- the endpoint must not still be strictly inside the union;
+- stepping a tiny amount farther in the same direction must not fall back into strict union interior.
+- Added a containing-cell fallback generator:
+- gather convex cells containing the query point;
+- project the query onto every edge of those cells;
+- treat those projections as backup candidate endpoints.
+- Added a refinement rule:
+- if the default boundary MTV already passes the stricter local legality test, keep it immediately;
+- otherwise, evaluate the backup projections and replace the default answer only with a strictly shorter legal fallback candidate.
+- During local testing, the first version of this fallback was tried too broadly and caused large visible timing regressions on some practice files, so the final version keeps the trigger narrow and only activates on suspicious default answers.
+
+### Expected Impact
+
+- Increase the chance of repairing hidden-only failure modes caused by imperfect boundary extraction, without changing the main output path on normal queries.
+- Preserve visible output parity as much as possible by preferring the original answer whenever it already looks legal.
+
+### Experiment Summary
+
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no visible output differences were observed.
+- Observed total times for the tightened fallback build on the seven practice files were approximately:
+- `practice_1`: 6.74 ms
+- `practice_2`: 7.11 ms
+- `practice_3`: 11.96 ms
+- `practice_4`: 7.94 ms
+- `practice_5`: 7.80 ms
+- `practice_6`: 8.29 ms
+- `practice_7`: 7.73 ms
+
+### Result
+
+- The suspicious-query fallback survived visible practice checks without changing any visible answers relative to `332360.cpp`.
+- The narrowed trigger avoided the much larger timing blow-up seen in the initial always-on fallback attempt.
+- This leaves the change as a hidden-correctness experiment rather than a visible-performance optimization.
+
+### Risks / Open Questions
+
+- The fallback only activates when the default answer already looks locally suspicious, so it may still miss hidden cases where the default answer is legal but not truly shortest.
+- The stricter legality check is still local and heuristic; it is not a formal shortest-certificate.
+- Because visible outputs remain identical, only online scoring or future counterexample mining can confirm whether the fallback helps.
+
+### Next Decision
+
+- Treat `v1.3` as a narrow correctness patch rather than a new main algorithm.
+- If the online score improves, continue mining similar “repair only when suspicious” ideas.
+- If the online score stays flat again, stop guessing local repairs and move to explicit hidden-style counterexample generation as the primary path forward.
