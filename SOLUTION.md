@@ -359,3 +359,130 @@ If exact metrics are available, record them in plain language, for example:
 - Keep this version as an evidence-rich experiment commit rather than assuming it is a better submission candidate.
 - If the next round stays correctness-first, the focus should be on finding an explicit failing case for the older solver.
 - If the next round returns to performance work, it should target cheaper general-query validation or a more compact union-boundary representation rather than more preprocessing rewrites.
+
+## 2026-04-08 / v0.7
+
+### Goal
+
+- Reconcile the local experiment results with the official score outcome after submitting the `v0.6` branch.
+- Restore a safer submission baseline before attempting another optimization round.
+
+### Current Understanding
+
+- The official score dropped from `332360` to `328800` after submitting the `v0.6` solver.
+- Local practice outputs of `v0.6` and `332360.cpp` were still identical on `practice_1` through `practice_7`, so the regression is not explained by visible practice-answer divergence.
+- The remaining plausible causes are:
+- hidden-data correctness loss in geometry-heavy cases;
+- hidden-data runtime regression large enough to hurt the score;
+- or both together.
+
+### Hypothesis
+
+- The `v0.6` round changed too many geometry-sensitive pieces at once:
+- adjacency-based convex-part merging;
+- linear convex-pair Minkowski construction;
+- stricter boundary-segment filtering;
+- fallback query-side revalidation.
+- Even though these changes looked locally reasonable, the official score result is strong evidence that this bundle is not a safe submission path.
+
+### Method
+
+- Treated the official score as the highest-priority evidence.
+- Restored `Linux/solution/Solution.cpp` to the earlier `a9a0046` implementation, which had already been validated locally and did not reduce the official score.
+- Kept the notebook history intact so the failed `v0.6` direction remains documented and does not get retried casually.
+
+### Expected Impact
+
+- Recover the previous safer baseline before any new experiment.
+- Prevent future optimization rounds from inheriting hidden-risk geometry changes that have already been disproven by the online score.
+
+### Experiment Summary
+
+- Compared `v0.6` and `332360.cpp` outputs directly on `practice_1` through `practice_7`; no output differences were observed.
+- This increased confidence that the official regression came from hidden-only behavior rather than from obvious practice failures.
+
+### Result
+
+- The active solver source was reset to the earlier robust hybrid baseline from `a9a0046`.
+- The main conclusion is negative but useful:
+- the `v0.6` package of correctness-first geometry changes is not a promising submission candidate despite passing local checks.
+
+### Risks / Open Questions
+
+- The exact hidden-data failure mode is still unknown.
+- No local counterexample has yet been found that reproduces the online regression.
+- Future optimization must isolate changes much more narrowly so any score movement can be attributed with confidence.
+
+### Next Decision
+
+- Use the restored `a9a0046` solver as the active baseline.
+- The next optimization round should change only one high-leverage subsystem at a time.
+- The best remaining target is likely query-side efficiency in the general path, but only if the geometry semantics are left unchanged.
+
+## 2026-04-08 / v0.8
+
+### Goal
+
+- Recover from the failed `v0.6` submission while still making measurable local progress.
+- Restrict changes to low-risk data-structure optimizations that do not change geometric semantics or practice outputs.
+
+### Current Understanding
+
+- The restored `a9a0046` baseline is the safest known candidate after the `v0.6` online regression.
+- The remaining opportunity is to reduce preprocessing overhead without touching the triangulation semantics, containment semantics, or boundary classification logic.
+
+### Hypothesis
+
+- Two container-level changes should be low risk:
+- deduplicate exact cells through signature bucketing before exact comparison, instead of globally sorting all cells;
+- replace grid-bucket pair deduplication in boundary construction from `unordered_set` insertion to collect-sort-unique, which preserves the same candidate pair set while reducing hash overhead.
+- Since both changes still finish with the same exact geometric comparisons and the same final sorting of split parameters, practice outputs should remain unchanged.
+
+### Method
+
+- Kept the restored `a9a0046` geometry logic unchanged.
+- Added signature-based hashing for `dedupExactCells`, but still require `cellEquivalent` before dropping any cell.
+- Replaced `unordered_set<uint64_t>` pair dedup in `buildBoundarySegments` with a `vector<uint64_t>` plus sort-and-unique, then processed the same unique edge-pair set.
+
+### Expected Impact
+
+- Lower preprocessing overhead on non-convex cases with many repeated cells or many bucket candidate pairs.
+- Preserve all visible outputs and hidden-behavior semantics of the safer baseline.
+
+### Experiment Summary
+
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no output differences were observed.
+- Official practice regression was rerun on all seven practice files; all passed.
+- A fresh same-session timing comparison against `332360.cpp` was also rerun.
+
+### Result
+
+- The updated build stayed output-identical to `332360.cpp` on all visible practice cases.
+- Observed total times for the updated `Solution.cpp` were approximately:
+- `practice_1`: 6.88 ms
+- `practice_2`: 7.10 ms
+- `practice_3`: 9.66 ms
+- `practice_4`: 7.56 ms
+- `practice_5`: 7.90 ms
+- `practice_6`: 8.20 ms
+- `practice_7`: 8.47 ms
+- Observed total times for `332360.cpp` in the same comparison run were approximately:
+- `practice_1`: 7.40 ms
+- `practice_2`: 7.53 ms
+- `practice_3`: 10.47 ms
+- `practice_4`: 7.59 ms
+- `practice_5`: 8.04 ms
+- `practice_6`: 9.47 ms
+- `practice_7`: 8.58 ms
+- Average practice time improved from about `8.44 ms` for `332360.cpp` to about `7.97 ms` for the new build, a relative gain of roughly `5%` to `6%`.
+
+### Risks / Open Questions
+
+- Practice outputs staying identical is a strong but not complete guarantee for hidden correctness.
+- The new speed gain is still based on practice data rather than hidden data; online validation is still required.
+- Further optimization should stay in this low-risk style unless a reproducible hidden correctness failure is found.
+
+### Next Decision
+
+- Treat this `v0.8` build as the new submission candidate.
+- If another online attempt still fails to improve score, prefer investigating hidden timing sensitivity or hidden-only correctness counterexamples before attempting larger geometry rewrites again.
