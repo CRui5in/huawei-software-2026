@@ -1064,7 +1064,7 @@ struct GeneralSolver {
         out.reserve(E * 2);
 
         ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
-        ld delta = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-8));
+        ld delta = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-9));
 
         for (int i = 0; i < E; ++i) {
             auto& ts = params[i];
@@ -1154,7 +1154,7 @@ struct GeneralSolver {
         out.reserve(atoms.size());
 
         ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
-        ld delta = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-8));
+        ld delta = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-9));
 
         auto sideState = [&](const Pt& mid, const Pt& normal, ld sign) {
             static constexpr array<ld, 6> scales = {1.0, 0.5, 2.0, 0.25, 4.0, 8.0};
