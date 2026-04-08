@@ -48,24 +48,6 @@ struct Pt {
     Pt operator/(ld k) const { return {x / k, y / k}; }
 };
 
-static inline ld roundTo5(ld x) { return std::round(x * 1e5) / 1e5; }
-
-static inline ld outwardRoundTo5(ld x) {
-    if (fast_abs(x) < 5e-13) return 0;
-    ld y = roundTo5(x);
-    if (x > 0 && y + 1e-12 < x) y += 1e-5;
-    if (x < 0 && y - 1e-12 > x) y -= 1e-5;
-    if (fast_abs(y) < 5e-13) y = 0;
-    return y;
-}
-
-static inline Pt finalizeForOutput(Pt v) {
-    if (fast_abs(v.x) < 5e-13) v.x = 0;
-    if (fast_abs(v.y) < 5e-13) v.y = 0;
-    if (v.x == 0 && v.y == 0) return {0, 0};
-    return {outwardRoundTo5(v.x), outwardRoundTo5(v.y)};
-}
-
 static inline ld dot(const Pt& a, const Pt& b) { return a.x * b.x + a.y * b.y; }
 static inline ld cross(const Pt& a, const Pt& b) { return a.x * b.y - a.y * b.x; }
 static inline ld cross(const Pt& a, const Pt& b, const Pt& c) { return cross(b - a, c - a); }
@@ -323,6 +305,22 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
     return tris;
 }
 
+static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
+    vector<Pt> poly = {tri[0], tri[1], tri[2]};
+    if (polygonArea2(poly) < 0) std::reverse(poly.begin(), poly.end());
+    rotateToCanonicalStart(poly);
+    return poly;
+}
+
+static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
+    if (isConvexCCW(poly)) return {poly};
+    auto tris = triangulateEarClipping(poly);
+    vector<vector<Pt>> parts;
+    parts.reserve(tris.size());
+    for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
+    return parts;
+}
+
 struct HalfPlane {
     Pt n;   // unit outward normal for CCW polygon
     ld rhs; // dot(n, edge_point)
@@ -353,6 +351,29 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
     pts.reserve(9);
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) pts.push_back(ta[i] - tb[j]);
+    }
+
+    vector<Pt> hull = convexHull(pts);
+    PolyCell res;
+    if (hull.size() >= 3) {
+        ld a2 = polygonArea2(hull);
+        if (fast_abs(a2) > sep_eps) {
+            if (a2 < 0) std::reverse(hull.begin(), hull.end());
+            rotateToCanonicalStart(hull);
+            res.box = boxOf(hull);
+            res.area = fast_abs(a2) * 0.5;
+            res.p = std::move(hull);
+            buildHalfPlanes(res);
+        }
+    }
+    return res;
+}
+
+static PolyCell convexPairMinkowskiCell(const vector<Pt>& pa, const vector<Pt>& pb) {
+    vector<Pt> pts;
+    pts.reserve(pa.size() * pb.size());
+    for (const auto& a : pa) {
+        for (const auto& b : pb) pts.push_back(a - b);
     }
 
     vector<Pt> hull = convexHull(pts);
@@ -1166,14 +1187,14 @@ struct GeneralSolver {
     }
 
     void build(const vector<Pt>& A, const vector<Pt>& B) {
-        auto trisA = triangulateEarClipping(A);
-        auto trisB = triangulateEarClipping(B);
+        auto partsA = buildConvexParts(A);
+        auto partsB = buildConvexParts(B);
 
         vector<PolyCell> raw;
-        raw.reserve(trisA.size() * trisB.size());
-        for (const auto& ta : trisA) {
-            for (const auto& tb : trisB) {
-                PolyCell cell = triMinkowskiCell(ta, tb);
+        raw.reserve(partsA.size() * partsB.size());
+        for (const auto& pa : partsA) {
+            for (const auto& pb : partsB) {
+                PolyCell cell = convexPairMinkowskiCell(pa, pb);
                 if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
             }
         }
@@ -1282,7 +1303,7 @@ int main() {
     out << setprecision(5);
 
     for (int i = 0; i < m; ++i) {
-        Pt ans = finalizeForOutput(solver.solve(queries[i]));
+        Pt ans = solver.solve(queries[i]);
         out << ans.x << ' ' << ans.y << '\n';
     }
     out << "OK\n";

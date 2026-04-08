@@ -544,3 +544,67 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v0.9` as an intentional scoring experiment.
 - If the online score improves, keep this output-layer trick and then search for more hidden-robustness tweaks of the same low-risk kind.
 - If the online score worsens or stays flat, revert this output trick quickly and return to local hidden-case counterexample search.
+
+## 2026-04-08 / v1.0
+
+### Goal
+
+- Move from the current two-way dispatch (`convex` vs `general`) toward a more geometry-aware general path.
+- Do this without reintroducing the broad, high-risk geometry rewrites that already failed online.
+
+### Current Understanding
+
+- The previous output-layer outward-rounding trick did not produce an online score increase, so the active direction returned to geometry structure rather than serialization tricks.
+- The solver still had only one recognition split:
+- if both polygons were convex, use SAT;
+- otherwise, send everything to the same triangle-pair general pipeline.
+- That meant mixed cases such as “one polygon convex, one polygon concave” still forced the convex side to be triangulated, even though its full convex shape can be handled exactly as a single Minkowski operand.
+
+### Hypothesis
+
+- A mixed convex/non-convex dispatcher should be safer than the failed `v0.6` bundle:
+- if one polygon is convex, keep it as one convex part;
+- only triangulate the non-convex side;
+- build exact convex-pair cells from all pairwise vertex differences of those convex parts.
+- This changes the structure of the general solver in a principled way, but does not alter the visible-output semantics on practice data if implemented correctly.
+
+### Method
+
+- Removed the `v0.9` output-layer outward-rounding experiment.
+- Added `buildConvexParts`:
+- convex polygon -> one full convex part;
+- non-convex polygon -> ear-clipping triangles converted to 3-vertex convex parts.
+- Added a generic `convexPairMinkowskiCell` for convex-part pairs using the convex hull of all pairwise vertex differences.
+- Updated `GeneralSolver::build` so it now combines convex parts rather than always combining triangle pairs.
+- Left the existing SAT path, containment pruning, boundary segmentation, BVH query, and low-risk container optimizations unchanged.
+
+### Expected Impact
+
+- Reduce cell count and boundary fragmentation on mixed cases where one side is convex.
+- Improve numerical stability indirectly by avoiding unnecessary fan triangulation of already-convex polygons.
+- Preserve the safer baseline behavior on cases where both sides are non-convex or both are already handled by SAT.
+
+### Experiment Summary
+
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no output differences were observed.
+- Official practice regression was rerun on all seven practice files; all passed.
+
+### Result
+
+- The updated solver now does recognize and treat a meaningful extra geometry class differently:
+- `convex + convex` -> SAT path;
+- `convex + non-convex` or `non-convex + convex` -> convex-part vs triangle-part general path;
+- `non-convex + non-convex` -> triangle-part vs triangle-part general path.
+- Visible practice behavior remained unchanged relative to `332360.cpp`, which makes this a lower-risk candidate than the earlier full geometry rewrites.
+
+### Risks / Open Questions
+
+- Visible practice output parity is encouraging but still cannot prove hidden-score improvement.
+- This change is more structural than the low-risk container optimizations, so online feedback is still required.
+- If the online score still does not move, the next direction should likely be hidden-counterexample search rather than adding even more dispatch classes speculatively.
+
+### Next Decision
+
+- Treat `v1.0` as the first real “geometry recognition” candidate beyond convex-vs-general.
+- If online score improves, continue exploring narrowly scoped geometry-based dispatch additions.
+- If online score stays flat, switch focus from new dispatch logic to explicit hidden-style counterexample generation.
