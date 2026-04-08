@@ -1872,3 +1872,103 @@ If exact metrics are available, record them in plain language, for example:
 - Treat the current mainline as the first post-`332360` candidate that is materially faster locally, not just marginally faster.
 - Submit this version online before spending more time on lower-confidence geometry restructuring.
 - If the online score still does not move meaningfully, the next investigation should focus on hidden-data runtime composition rather than visible-set microbenchmarks alone.
+
+## 2026-04-09 / v2.10
+
+### Online Result
+
+- The `v2.9` mainline was submitted online and the score increased from `332360` to `336080`.
+
+### Conclusion
+
+- This confirms that the recent optimization stage was not merely a visible-set artifact.
+- Runtime-focused optimization after the recovered correctness plateau is now validated by both:
+- local timing evidence;
+- and an actual online score increase.
+
+### Interpretation
+
+- The score gain is meaningful, but still not large enough to assume the solver is near its limit.
+- The current solver family is now on a better plateau, but the same reasoning still applies:
+- correctness safety around boundary semantics must be preserved;
+- further score growth is likely to require another substantial reduction in end-to-end runtime, not another tiny epsilon tweak.
+
+### Next Decision
+
+- Keep the current mainline as the new stable online anchor at `336080`.
+- Continue optimization with larger, still evidence-driven runtime ideas.
+- In particular, candidate directions should now prioritize:
+- global I/O and protocol overhead;
+- convex-path cost, because visible data is still mostly convex;
+- and safe sampling-style reuse only when it is used as an exact-search accelerator rather than as an approximate answer generator.
+
+## 2026-04-09 / v2.11
+
+### Goal
+
+- Keep pushing beyond the new `336080` anchor without polluting the mainline with weakly supported experiments.
+- Test whether the next substantial runtime gain can come from reducing end-to-end query pipeline overhead rather than only optimizing geometry kernels.
+
+### Sampling Idea Assessment
+
+- Sampling is usable in this problem only in a constrained way.
+- It is not safe to use sampling to approximate the final MTV itself, because the judge checks exact non-overlap and minimality up to `1e-4`.
+- It is safe to use sampling as an accelerator for exact search, for example:
+- bucket purity classification;
+- bucket-level nearest-boundary seeds;
+- or candidate-shortlist initialization before an exact BVH search.
+- A denser sampled `queryGrid` was tested locally on top of the current general-path experiments.
+- Result: it did not show a stable enough full-set gain to justify promotion to the mainline.
+- Therefore sampling remains a valid optimization pattern in principle, but this particular finer-grid implementation is not yet evidence-backed.
+
+### Other Explored Runtime Ideas
+
+- A `getchar_unlocked`-style fast input path was also tested.
+- It did not produce a stable enough win over the already optimized baseline to justify keeping it in the mainline.
+- Therefore the next accepted change should not rely on input-side complexity unless a later version demonstrates a clearer gain.
+
+### Accepted New Optimization
+
+- The query pipeline was restructured so that after preprocessing:
+- each query is read;
+- solved immediately;
+- and appended directly to the reserved output buffer.
+- This removes the need to store all queries in a `queries` vector and then store all answers in a second `answers` vector before formatting.
+- The solver still respects protocol order:
+- it does not print any answer before the final input-side `OK`;
+- it only changes when computation happens, not when output is emitted.
+
+### Why This Is Plausible
+
+- The current solver no longer depends on a profitable batch-processing strategy.
+- Earlier query reordering and convex batch experiments were rejected, so the previous `solveBatch` path had become a plain sequential loop over stored inputs.
+- Once output serialization was already optimized, the next universal overhead was the extra memory traffic from:
+- storing all input queries;
+- storing all result vectors;
+- and then making another pass to format them.
+
+### Local Result
+
+- The stable online anchor before this change was the `336080` version captured as `pre_fastio.cpp`.
+- Two consecutive full visible-set rounds comparing that anchor against the new stream-on-read mainline showed:
+- round A totals of about `41.27 ms` versus `32.13 ms`;
+- round B totals of about `39.76 ms` versus `32.68 ms`.
+- This is a repeatable local improvement of roughly `18%` to `22%` over the `336080` anchor.
+
+### Interpretation
+
+- This is another substantial gain, not a “few percent” micro-improvement.
+- The result reinforces the lesson from `v2.9`: protocol and pipeline overhead are major score levers in this competition, not just the pure geometric core.
+- It also suggests that after solving the largest output formatting bottleneck, the next profitable step was to reduce redundant query-buffering work.
+
+### Risks / Open Questions
+
+- The visible set still cannot fully predict hidden runtime composition.
+- The rejected sampling and fast-input variants may become useful later if combined with a stronger exact-search reuse design, but not in their current form.
+- The mainline now has another strong local speedup, so the next online submission is needed before speculating further.
+
+### Next Decision
+
+- Promote stream-on-read to the mainline.
+- Keep the `336080` code path itself as the behavioral anchor, and avoid mixing in the weaker sampling and fast-input experiments for now.
+- Submit this new version online before reopening lower-confidence acceleration ideas.

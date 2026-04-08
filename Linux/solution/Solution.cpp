@@ -1577,25 +1577,23 @@ int main() {
         solver.build(A, B);
     }
 
-    vector<Pt> queries(m);
-    for (int i = 0; i < m; ++i) cin >> queries[i].x >> queries[i].y;
-
-    if (interactive) {
-        string ok2;
-        if (!(cin >> ok2) || ok2 != "OK") return 0;
-    }
-
-    vector<Pt> answers = solver.solveBatch(queries);
     string out;
     out.reserve((size_t)m * 32 + 32);
     out += std::to_string(m);
     out.push_back('\n');
     for (int i = 0; i < m; ++i) {
-        Pt ans = answers[i];
+        Pt q;
+        if (!(cin >> q.x >> q.y)) return 0;
+        Pt ans = solver.solve(q);
         appendFixed5(out, ans.x);
         out.push_back(' ');
         appendFixed5(out, ans.y);
         out.push_back('\n');
+    }
+
+    if (interactive) {
+        string ok2;
+        if (!(cin >> ok2) || ok2 != "OK") return 0;
     }
     out += "OK\n";
 
