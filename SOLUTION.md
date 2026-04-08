@@ -990,6 +990,81 @@ If exact metrics are available, record them in plain language, for example:
 - practice-conditioned learning experiments in `Linux/ml/` and `TestSolver.cpp`;
 - or explicit hidden-style counterexample mining that can justify a provably safer geometry change.
 
+## 2026-04-08 / v1.7
+
+### Goal
+
+- Explore a new pure-geometry direction derived directly from the `332360.cpp` pipeline, while staying completely separate from the learning-assistance work.
+- Keep all changes confined to `Linux/solution/Solution.cpp` and avoid query-time answer modification.
+
+### Current Understanding
+
+- The restored stable candidate still inherits the main non-convex structure from the `332360.cpp` family:
+- decompose the polygons;
+- build convex Minkowski cells;
+- extract the union boundary;
+- query the nearest boundary point.
+- Previous failed attempts showed that modifying the final query answer is dangerous.
+- Therefore, the safer place to innovate is earlier in preprocessing, before the boundary is built.
+
+### Hypothesis
+
+- Many non-convex polygons do not need to stay split into pure triangles after ear clipping.
+- If neighboring triangles can be merged back into larger convex pieces, then the resulting Minkowski cell union should become less fragmented.
+- Fewer fragments mean:
+- fewer internal pseudo-boundaries;
+- fewer cell-cell intersections;
+- less opportunity for hidden errors caused by over-fragmented unions.
+- This changes the decomposition stage, not the query semantics.
+
+### Method
+
+- Kept the convex SAT path unchanged.
+- Kept the current exact nearest-boundary query path unchanged.
+- Extended `buildConvexParts`:
+- start from ear-clipping triangles for a non-convex polygon;
+- greedily merge two convex parts when they share a full edge and the convex hull of their combined vertices has the same total area as the two parts together.
+- This is a local convex merge rule:
+- it preserves the exact covered area;
+- it only accepts merges that remain convex;
+- it does not alter the final query-time answer logic.
+
+### Expected Impact
+
+- Reduce over-fragmentation of the non-convex decomposition without changing the overall solver architecture.
+- Improve hidden robustness if the main problem is too many small convex cells rather than the final nearest-boundary query itself.
+
+### Experiment Summary
+
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; no visible output differences were observed.
+- Observed total times for the convex-merge decomposition build on the seven practice files were approximately:
+- `practice_1`: 6.75 ms
+- `practice_2`: 6.89 ms
+- `practice_3`: 8.74 ms
+- `practice_4`: 7.91 ms
+- `practice_5`: 7.77 ms
+- `practice_6`: 8.65 ms
+- `practice_7`: 7.81 ms
+
+### Result
+
+- The new direction stayed fully compatible with the stable visible output set.
+- Unlike the failed `v1.3` and `v1.5` branches, this experiment does not alter the final query answer after nearest-boundary computation.
+- It is therefore a cleaner hidden-correctness experiment than any local query-time repair.
+
+### Risks / Open Questions
+
+- Greedy convex merging is still only a heuristic decomposition strategy; there is no guarantee that the chosen merge order is optimal.
+- Visible parity does not prove hidden-score improvement.
+- Online validation is still required to know whether lower fragmentation actually matters more than the already-stable baseline.
+
+### Next Decision
+
+- Treat `v1.7` as the main non-learning experimental branch for `Solution.cpp`.
+- If the online score improves, continue exploring decomposition-only geometry changes.
+- If the online score stays flat, the next geometry-only direction should likely focus on a more principled convex partition rather than additional query-time repair.
+
 ## v1.5 Larger Practice-Shaped MLP
 
 ### Observation

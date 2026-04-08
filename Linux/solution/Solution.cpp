@@ -312,13 +312,64 @@ static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
     return poly;
 }
 
+static bool shareFullEdge(const vector<Pt>& a, const vector<Pt>& b) {
+    int na = (int)a.size();
+    int nb = (int)b.size();
+    for (int i = 0; i < na; ++i) {
+        Pt a0 = a[i];
+        Pt a1 = a[(i + 1) % na];
+        for (int j = 0; j < nb; ++j) {
+            Pt b0 = b[j];
+            Pt b1 = b[(j + 1) % nb];
+            if ((samePt(a0, b0) && samePt(a1, b1)) || (samePt(a0, b1) && samePt(a1, b0))) return true;
+        }
+    }
+    return false;
+}
+
+static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, vector<Pt>& merged) {
+    if (!shareFullEdge(a, b)) return false;
+
+    vector<Pt> pts;
+    pts.reserve(a.size() + b.size());
+    pts.insert(pts.end(), a.begin(), a.end());
+    pts.insert(pts.end(), b.begin(), b.end());
+    merged = convexHull(std::move(pts));
+    if (merged.size() < 3) return false;
+
+    ld mergedArea = fast_abs(polygonArea2(merged)) * 0.5;
+    ld targetArea = fast_abs(polygonArea2(a)) * 0.5 + fast_abs(polygonArea2(b)) * 0.5;
+    ld tol = 1e-9 * std::max<ld>(1.0, std::max(mergedArea, targetArea));
+    return fast_abs(mergedArea - targetArea) <= tol;
+}
+
+static vector<vector<Pt>> mergeConvexPartsGreedy(vector<vector<Pt>> parts) {
+    if (parts.size() <= 1) return parts;
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int i = 0; i < (int)parts.size() && !changed; ++i) {
+            for (int j = i + 1; j < (int)parts.size(); ++j) {
+                vector<Pt> merged;
+                if (!tryMergeConvexParts(parts[i], parts[j], merged)) continue;
+                parts[i] = std::move(merged);
+                parts.erase(parts.begin() + j);
+                changed = true;
+                break;
+            }
+        }
+    }
+    return parts;
+}
+
 static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
     if (isConvexCCW(poly)) return {poly};
     auto tris = triangulateEarClipping(poly);
     vector<vector<Pt>> parts;
     parts.reserve(tris.size());
     for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
-    return parts;
+    return mergeConvexPartsGreedy(std::move(parts));
 }
 
 struct HalfPlane {
