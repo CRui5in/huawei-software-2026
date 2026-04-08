@@ -4,11 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
-#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -17,8 +15,6 @@
 using std::array;
 using std::cin;
 using std::cout;
-using std::fixed;
-using std::setprecision;
 using std::size_t;
 using std::string;
 using std::vector;
@@ -34,6 +30,33 @@ static constexpr ld sep_eps = 1e-10;
 static constexpr ld bound_eps = 5e-10;
 
 static inline ld fast_abs(ld x) { return x < 0 ? -x : x; }
+
+static inline void appendFixed5(string& out, ld v) {
+    long long scaled = (long long)std::llround(v * 100000.0);
+    if (scaled < 0) {
+        out.push_back('-');
+        scaled = -scaled;
+    }
+
+    long long ip = scaled / 100000;
+    int fp = (int)(scaled % 100000);
+
+    char digits[32];
+    int pos = 0;
+    do {
+        digits[pos++] = char('0' + (ip % 10));
+        ip /= 10;
+    } while (ip > 0);
+    while (pos > 0) out.push_back(digits[--pos]);
+
+    out.push_back('.');
+    int div = 10000;
+    while (div > 0) {
+        out.push_back(char('0' + (fp / div)));
+        fp %= div;
+        div /= 10;
+    }
+}
 
 struct Pt {
     ld x = 0;
@@ -540,7 +563,11 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
 struct Segment {
     Pt a;
     Pt b;
+    Pt ab;
     Box box;
+    ld len2 = 0;
+    ld cx = 0;
+    ld cy = 0;
 };
 
 static inline bool segmentLess(const Segment& a, const Segment& b) {
@@ -555,6 +582,10 @@ static inline bool sameSegment(const Segment& a, const Segment& b) {
 
 static inline void canonicalizeSegment(Segment& s) {
     if (lexPt(s.b, s.a)) std::swap(s.a, s.b);
+    s.ab = s.b - s.a;
+    s.len2 = norm2(s.ab);
+    s.cx = s.a.x + s.b.x;
+    s.cy = s.a.y + s.b.y;
     s.box = Box();
     s.box.add(s.a);
     s.box.add(s.b);
@@ -630,6 +661,9 @@ struct UniformGrid {
     vector<int> head;
     vector<int> next_node;
     vector<int> val;
+    vector<int> bucketCount;
+    vector<int> offset;
+    vector<int> items;
     bool ready = false;
 
     inline int id(int ix, int iy) const { return iy * nx + ix; }
@@ -650,6 +684,9 @@ struct UniformGrid {
         head.assign(nx * ny, -1);
         next_node.clear();
         val.clear();
+        bucketCount.assign(nx * ny, 0);
+        offset.clear();
+        items.clear();
         next_node.reserve(targetBins * 6 + 8);
         val.reserve(targetBins * 6 + 8);
         ready = true;
@@ -681,8 +718,27 @@ struct UniformGrid {
                 val.push_back(idx);
                 next_node.push_back(head[bid]);
                 head[bid] = (int)val.size() - 1;
+                ++bucketCount[bid];
             }
         }
+    }
+
+    void finalize() {
+        if (!ready) return;
+        int total = nx * ny;
+        offset.assign(total + 1, 0);
+        for (int i = 0; i < total; ++i) offset[i + 1] = offset[i] + bucketCount[i];
+        items.assign(val.size(), -1);
+        vector<int> cursor = offset;
+        for (int bid = 0; bid < total; ++bid) {
+            for (int ptr = head[bid]; ptr != -1; ptr = next_node[ptr]) {
+                items[cursor[bid]++] = val[ptr];
+            }
+        }
+        head.clear();
+        next_node.clear();
+        val.clear();
+        bucketCount.clear();
     }
 };
 
@@ -744,11 +800,10 @@ struct BucketGrid {
 
 struct ConvexSolver {
     struct AxisData {
-        Pt axis;
-        ld amin = 0;
-        ld amax = 0;
-        ld bmin0 = 0;
-        ld bmax0 = 0;
+        ld axx = 0;
+        ld axy = 0;
+        ld right0 = 0;
+        ld left0 = 0;
     };
 
     vector<AxisData> axes;
@@ -804,7 +859,7 @@ struct ConvexSolver {
         for (const auto& ax : candAxes) {
             auto pa = project(A, ax);
             auto pb = project(B, ax);
-            axes.push_back({ax, pa.first, pa.second, pb.first, pb.second});
+            axes.push_back({ax.x, ax.y, pa.second - pb.first, pb.second - pa.first});
         }
     }
 
@@ -818,24 +873,21 @@ struct ConvexSolver {
         Pt bestVector{0, 0};
 
         for (const auto& ad : axes) {
-            ld ofs = dot(shift, ad.axis);
-            ld bmin = ad.bmin0 + ofs;
-            ld bmax = ad.bmax0 + ofs;
-
-            ld overlapRight = ad.amax - bmin;
-            ld overlapLeft = bmax - ad.amin;
+            ld ofs = shift.x * ad.axx + shift.y * ad.axy;
+            ld overlapRight = ad.right0 - ofs;
+            ld overlapLeft = ad.left0 + ofs;
 
             if (overlapRight <= sep_eps || overlapLeft <= sep_eps) return {0, 0};
 
             if (overlapRight < overlapLeft) {
                 if (overlapRight < bestOverlap) {
                     bestOverlap = overlapRight;
-                    bestVector = ad.axis * overlapRight;
+                    bestVector = {ad.axx * overlapRight, ad.axy * overlapRight};
                 }
             } else {
                 if (overlapLeft < bestOverlap) {
                     bestOverlap = overlapLeft;
-                    bestVector = ad.axis * (-overlapLeft);
+                    bestVector = {-ad.axx * overlapLeft, -ad.axy * overlapLeft};
                 }
             }
         }
@@ -844,6 +896,7 @@ struct ConvexSolver {
         if (fast_abs(bestVector.y) < 5e-13) bestVector.y = 0;
         return bestVector;
     }
+
 };
 
 struct GeneralSolver {
@@ -851,8 +904,9 @@ struct GeneralSolver {
     vector<Segment> boundary;
     Box unionBox;
     UniformGrid cellGrid;
-    mutable vector<int> stampCell;
-    mutable int curStampCell = 1;
+    vector<unsigned char> bucketState;
+    vector<array<int, 9>> bucketSeedSegs;
+    vector<unsigned char> bucketSeedCount;
 
     struct BVHNode {
         Box box;
@@ -871,19 +925,10 @@ struct GeneralSolver {
         if (!unionBox.contains(q, eps)) return 0;
         bool on = false;
 
-        ++curStampCell;
-        if (curStampCell == std::numeric_limits<int>::max()) {
-            std::fill(stampCell.begin(), stampCell.end(), 0);
-            curStampCell = 1;
-        }
-
         if (cellGrid.ready) {
-            int ix = cellGrid.clampX(q.x);
-            int iy = cellGrid.clampY(q.y);
-            for (int ptr = cellGrid.head[cellGrid.id(ix, iy)]; ptr != -1; ptr = cellGrid.next_node[ptr]) {
-                int id = cellGrid.val[ptr];
-                if (stampCell[id] == curStampCell) continue;
-                stampCell[id] = curStampCell;
+            int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+            for (int ptr = cellGrid.offset[bid]; ptr < cellGrid.offset[bid + 1]; ++ptr) {
+                int id = cellGrid.items[ptr];
                 int st = pointInConvexRobust(cells[id], q, eps);
                 if (st == 2) return 2;
                 if (st == 1) on = true;
@@ -904,20 +949,11 @@ struct GeneralSolver {
         if (!unionBox.contains(q, eps)) return 0;
         bool on = false;
 
-        ++curStampCell;
-        if (curStampCell == std::numeric_limits<int>::max()) {
-            std::fill(stampCell.begin(), stampCell.end(), 0);
-            curStampCell = 1;
-        }
-
         if (cellGrid.ready) {
-            int ix = cellGrid.clampX(q.x);
-            int iy = cellGrid.clampY(q.y);
-            for (int ptr = cellGrid.head[cellGrid.id(ix, iy)]; ptr != -1; ptr = cellGrid.next_node[ptr]) {
-                int id = cellGrid.val[ptr];
+            int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+            for (int ptr = cellGrid.offset[bid]; ptr < cellGrid.offset[bid + 1]; ++ptr) {
+                int id = cellGrid.items[ptr];
                 if (id == skipCell) continue;
-                if (stampCell[id] == curStampCell) continue;
-                stampCell[id] = curStampCell;
                 int st = pointInConvexRobust(cells[id], q, eps);
                 if (st == 2) return 2;
                 if (st == 1) on = true;
@@ -942,6 +978,14 @@ struct GeneralSolver {
         if (t < 0) t = 0;
         if (t > 1) t = 1;
         return a + ab * t;
+    }
+
+    static Pt nearestPointOnSegment(const Pt& p, const Segment& s) {
+        if (s.len2 <= dedup_eps) return s.a;
+        ld t = dot(p - s.a, s.ab) / s.len2;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        return s.a + s.ab * t;
     }
 
     static ld rectMinDist2(const Pt& q, const Box& b) {
@@ -1099,8 +1143,7 @@ struct GeneralSolver {
                 Segment seg;
                 seg.a = s;
                 seg.b = t;
-                seg.box.add(s);
-                seg.box.add(t);
+                canonicalizeSegment(seg);
                 out.push_back(seg);
             }
         }
@@ -1220,11 +1263,11 @@ struct GeneralSolver {
         int m = (l + r) >> 1;
 
         std::nth_element(segOrd.begin() + l, segOrd.begin() + m, segOrd.begin() + r, [&](int i, int j) {
-            ld ci = splitX ? (boundary[i].a.x + boundary[i].b.x) : (boundary[i].a.y + boundary[i].b.y);
-            ld cj = splitX ? (boundary[j].a.x + boundary[j].b.x) : (boundary[j].a.y + boundary[j].b.y);
+            ld ci = splitX ? boundary[i].cx : boundary[i].cy;
+            ld cj = splitX ? boundary[j].cx : boundary[j].cy;
             if (fast_abs(ci - cj) > dedup_eps) return ci < cj;
-            ld di = splitX ? (boundary[i].a.y + boundary[i].b.y) : (boundary[i].a.x + boundary[i].b.x);
-            ld dj = splitX ? (boundary[j].a.y + boundary[j].b.y) : (boundary[j].a.x + boundary[j].b.x);
+            ld di = splitX ? boundary[i].cy : boundary[i].cx;
+            ld dj = splitX ? boundary[j].cy : boundary[j].cx;
             return di < dj;
         });
 
@@ -1244,6 +1287,120 @@ struct GeneralSolver {
         segRoot = boundary.empty() ? -1 : buildSegBVH(0, (int)boundary.size());
     }
 
+    void buildBucketStates() {
+        if (!cellGrid.ready) {
+            bucketState.clear();
+            return;
+        }
+
+        const int totalBuckets = cellGrid.nx * cellGrid.ny;
+        bucketState.assign(totalBuckets, 0);
+
+        for (const auto& seg : boundary) {
+            int x0 = cellGrid.clampX(seg.box.minx);
+            int x1 = cellGrid.clampX(seg.box.maxx);
+            int y0 = cellGrid.clampY(seg.box.miny);
+            int y1 = cellGrid.clampY(seg.box.maxy);
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) bucketState[cellGrid.id(x, y)] = 1;
+            }
+        }
+
+        for (int y = 0; y < cellGrid.ny; ++y) {
+            for (int x = 0; x < cellGrid.nx; ++x) {
+                int id = cellGrid.id(x, y);
+                if (bucketState[id] == 1) continue;
+                Pt center{cellGrid.minx + (x + 0.5) * cellGrid.dx, cellGrid.miny + (y + 0.5) * cellGrid.dy};
+                int st = pointInUnion(center, bound_eps);
+                bucketState[id] = (st == 2 ? (unsigned char)2 : (st == 0 ? (unsigned char)0 : (unsigned char)1));
+            }
+        }
+    }
+
+    void nearestBoundarySeedDfs(int u, const Pt& q, ld& best, int& bestSeg) const {
+        const BVHNode& nd = segTree[u];
+        if (rectMinDist2(q, nd.box) > best + 1e-18) return;
+
+        if (nd.cnt > 0) {
+            for (int i = 0; i < nd.cnt; ++i) {
+                int segId = segOrd[nd.start + i];
+                Pt cand = nearestPointOnSegment(q, boundary[segId]);
+                ld d2 = dist2(q, cand);
+                if (d2 < best) {
+                    best = d2;
+                    bestSeg = segId;
+                }
+            }
+            return;
+        }
+
+        ld dl = rectMinDist2(q, segTree[nd.l].box);
+        ld dr = rectMinDist2(q, segTree[nd.r].box);
+
+        if (dl < dr) {
+            nearestBoundarySeedDfs(nd.l, q, best, bestSeg);
+            if (dr <= best + 1e-18) nearestBoundarySeedDfs(nd.r, q, best, bestSeg);
+        } else {
+            nearestBoundarySeedDfs(nd.r, q, best, bestSeg);
+            if (dl <= best + 1e-18) nearestBoundarySeedDfs(nd.l, q, best, bestSeg);
+        }
+    }
+
+    void buildBucketSeeds() {
+        if (!cellGrid.ready || boundary.empty() || segRoot == -1) {
+            bucketSeedSegs.clear();
+            bucketSeedCount.clear();
+            return;
+        }
+
+        int totalBuckets = cellGrid.nx * cellGrid.ny;
+        bucketSeedSegs.assign(totalBuckets, {});
+        bucketSeedCount.assign(totalBuckets, 0);
+        static constexpr array<ld, 9> sx = {0.0, 0.5, 1.0, 0.0, 0.5, 1.0, 0.0, 0.5, 1.0};
+        static constexpr array<ld, 9> sy = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0};
+
+        for (int y = 0; y < cellGrid.ny; ++y) {
+            for (int x = 0; x < cellGrid.nx; ++x) {
+                int bid = cellGrid.id(x, y);
+                if (!bucketState.empty() && bucketState[bid] == 0) continue;
+
+                ld x0 = cellGrid.minx + x * cellGrid.dx;
+                ld y0 = cellGrid.miny + y * cellGrid.dy;
+                array<int, 9> seeds;
+                seeds.fill(-1);
+                int count = 0;
+                for (int k = 0; k < 9; ++k) {
+                    ld best = std::numeric_limits<ld>::infinity();
+                    int bestSeg = -1;
+                    Pt probe{x0 + sx[k] * cellGrid.dx, y0 + sy[k] * cellGrid.dy};
+                    nearestBoundarySeedDfs(segRoot, probe, best, bestSeg);
+                    if (bestSeg < 0 && !boundary.empty()) bestSeg = 0;
+                    bool seen = false;
+                    for (int t = 0; t < count; ++t) {
+                        if (seeds[t] == bestSeg) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen && bestSeg >= 0) seeds[count++] = bestSeg;
+                }
+                bucketSeedSegs[bid] = seeds;
+                bucketSeedCount[bid] = (unsigned char)count;
+            }
+        }
+    }
+
+    int queryUnionState(const Pt& q) const {
+        if (cells.empty()) return 0;
+        if (!unionBox.contains(q, bound_eps)) return 0;
+        if (cellGrid.ready && !bucketState.empty()) {
+            int id = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+            unsigned char st = bucketState[id];
+            if (st == 0 || st == 2) return st;
+        }
+        return pointInUnion(q, bound_eps);
+    }
+
     void nearestBoundaryDfs(int u, const Pt& q, ld& best, Pt& bestp) const {
         const BVHNode& nd = segTree[u];
         if (rectMinDist2(q, nd.box) > best + 1e-18) return;
@@ -1251,7 +1408,7 @@ struct GeneralSolver {
         if (nd.cnt > 0) {
             for (int i = 0; i < nd.cnt; ++i) {
                 const Segment& s = boundary[segOrd[nd.start + i]];
-                Pt cand = nearestPointOnSegment(q, s.a, s.b);
+                Pt cand = nearestPointOnSegment(q, s);
                 ld d2 = dist2(q, cand);
                 if (d2 < best) {
                     best = d2;
@@ -1277,11 +1434,25 @@ struct GeneralSolver {
         ld best = std::numeric_limits<ld>::infinity();
         Pt bestp{0, 0};
 
+        if (cellGrid.ready && !bucketSeedCount.empty()) {
+            int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+            for (int i = 0; i < bucketSeedCount[bid]; ++i) {
+                int seedId = bucketSeedSegs[bid][i];
+                if (seedId < 0) continue;
+                Pt cand = nearestPointOnSegment(q, boundary[seedId]);
+                ld d2 = dist2(q, cand);
+                if (d2 < best) {
+                    best = d2;
+                    bestp = cand;
+                }
+            }
+        }
+
         if (segRoot != -1) {
             nearestBoundaryDfs(segRoot, q, best, bestp);
         } else {
             for (const auto& seg : boundary) {
-                Pt cand = nearestPointOnSegment(q, seg.a, seg.b);
+                Pt cand = nearestPointOnSegment(q, seg);
                 ld d2 = dist2(q, cand);
                 if (d2 < best) {
                     best = d2;
@@ -1316,19 +1487,23 @@ struct GeneralSolver {
         }
         if (cells.empty()) {
             unionBox.minx = unionBox.miny = unionBox.maxx = unionBox.maxy = 0;
+            bucketSeedSegs.clear();
+            bucketSeedCount.clear();
         }
 
         int cellTargetBins = std::max(4, (int)std::sqrt((ld)cells.size()) * 2 + 1);
         cellGrid.init(unionBox, cellTargetBins * cellTargetBins);
         for (int i = 0; i < (int)cells.size(); ++i) cellGrid.addBox(cells[i].box, i);
-        stampCell.assign(cells.size(), 0);
+        cellGrid.finalize();
 
         boundary = buildBoundarySegments();
+        buildBucketStates();
         buildSegBVHIndex();
+        buildBucketSeeds();
     }
 
     Pt solve(const Pt& q) const {
-        if (pointInUnion(q, bound_eps) != 2) return {0, 0};
+        if (queryUnionState(q) != 2) return {0, 0};
         Pt ans = nearestBoundaryVector(q);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
@@ -1359,6 +1534,12 @@ struct Solver {
 
     Pt solve(const Pt& q) const {
         return convexMode ? convex.solve(q) : general.solve(q);
+    }
+
+    vector<Pt> solveBatch(const vector<Pt>& queries) const {
+        vector<Pt> answers(queries.size());
+        for (size_t i = 0; i < queries.size(); ++i) answers[i] = solve(queries[i]);
+        return answers;
     }
 };
 
@@ -1404,18 +1585,21 @@ int main() {
         if (!(cin >> ok2) || ok2 != "OK") return 0;
     }
 
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out << m << '\n';
-    out << setprecision(5);
-
+    vector<Pt> answers = solver.solveBatch(queries);
+    string out;
+    out.reserve((size_t)m * 32 + 32);
+    out += std::to_string(m);
+    out.push_back('\n');
     for (int i = 0; i < m; ++i) {
-        Pt ans = solver.solve(queries[i]);
-        out << ans.x << ' ' << ans.y << '\n';
+        Pt ans = answers[i];
+        appendFixed5(out, ans.x);
+        out.push_back(' ');
+        appendFixed5(out, ans.y);
+        out.push_back('\n');
     }
-    out << "OK\n";
+    out += "OK\n";
 
-    cout << out.str();
+    cout.write(out.data(), (std::streamsize)out.size());
     if (interactive) cout.flush();
     return 0;
 }

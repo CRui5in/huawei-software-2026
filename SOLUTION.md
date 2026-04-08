@@ -1629,3 +1629,246 @@ If exact metrics are available, record them in plain language, for example:
 
 - Treat this `delta-only` boundary fix as the new optimization baseline in `Solution.cpp`.
 - Future optimization should target preprocessing and query speed without re-tightening the boundary probe scale that hidden data has already rejected.
+
+## 2026-04-09 / v2.6
+
+### Goal
+
+- Record the missing third-round online probe results explicitly.
+- Record the first online validation result after promoting the `delta-only` fix into the main working `Solution.cpp`.
+
+### Current Understanding
+
+- Earlier probe rounds had already localized the hidden-score regression to the general-path boundary construction stage.
+- What still needed to be written down explicitly was whether the third-round boundary sub-probes all recovered the stable score, and whether integrating the smallest of those fixes into the mainline produced a score increase beyond the stable `332360` baseline.
+
+### Method
+
+- Ran the third boundary sub-probe round online with:
+- `13_boundary_delta_only`
+- `14_owner_probe_state_loose`
+- `15_filled_state_loose`
+- Then submitted the integrated mainline after promoting only the `delta-only` change into `Linux/solution/Solution.cpp`.
+
+### Experiment Summary
+
+- Online scores from the third probe round were:
+- `13_boundary_delta_only`: `332360`
+- `14_owner_probe_state_loose`: `332360`
+- `15_filled_state_loose`: `332360`
+- Online score for the integrated mainline after promoting the `delta-only` fix remained:
+- main working `Solution.cpp`: `332360`
+
+### Result
+
+- The third probe round confirms that the boundary-stage hidden regression can be neutralized by several different local relaxations inside the same near-boundary probing regime.
+- However, promoting the smallest safe correction into the working mainline only restores the stable score floor; it does not improve the score beyond `332360`.
+- Therefore the boundary diagnosis phase is now complete:
+- it successfully identified and removed a hidden correctness regression;
+- but it did not reveal extra score headroom by itself.
+
+### Interpretation
+
+- The hidden data is sensitive to over-tight boundary probing, but once that regression is removed, the current solver family appears to be back on the same plateau as `332360`.
+- This means the current project state should be interpreted as:
+- correctness regression fixed;
+- no demonstrated score gain yet.
+- In particular, the `delta-only` promotion should not be described as an online improvement; it is an online recovery to the known stable level.
+
+### Risks / Open Questions
+
+- Because three different boundary relaxations all recovered the same score, there may be multiple semantically equivalent ways to stay on the safe plateau.
+- No evidence yet shows which of those safe boundary semantics is best for future runtime optimization.
+- Since the score did not exceed `332360`, further work must now look for a new source of gain rather than continuing to split the already-solved boundary-correctness issue.
+
+### Next Decision
+
+- Freeze the conclusion that boundary probing is a correctness constraint, not a score-growth lever by itself.
+- Treat `332360` as the current recovered plateau.
+- The next optimization phase should look for additional speed or structural gains that preserve the recovered boundary safety, rather than continuing more boundary-correctness micro-probes.
+
+## 2026-04-09 / v2.7
+
+### Goal
+
+- Clarify which reuse mechanisms are already present in the solver and which visible-data signals support or reject additional query-level caching ideas.
+- Prepare a clean runtime-sensitivity experiment instead of assuming that the next score plateau is time-bound.
+
+### Current Understanding
+
+- The protocol fixes polygons `A` and `B` for an entire file and then asks many translation queries, so preprocessing reuse across all queries is not optional; it is the intended solver shape.
+- The current solver already follows that pattern:
+- build once from `A` and `B`;
+- answer all queries against the prebuilt convex axes or non-convex union-boundary structures.
+
+### Experiment Summary
+
+- Visible practice inspection showed:
+- all seven visible practice files contain `10000` queries each;
+- all seven have `0` exact duplicate queries at the visible precision used in the files.
+- Therefore an exact-query memoization cache has no visible payoff on the provided practice set.
+- Local inspection of the current solver confirms that:
+- convex mode precomputes axes and static interval data once per file;
+- general mode precomputes convex parts, Minkowski cells, cell-grid indexing, boundary segments, and the boundary BVH once per file.
+- To measure whether the score plateau is actually runtime-sensitive, runtime-only probe packages were prepared that add deterministic dummy work without changing geometric answer semantics.
+- Local `practice_1` timing levels for the stronger probes were approximately:
+- current safe baseline: `10.54 ms`
+- heavy build pad: `8.65 ms` on this single noisy run, which is not a reliable slowdown signal by itself;
+- medium query pad: `19.67 ms`
+- heavy query pad: `42.38 ms`
+
+### Result
+
+- Visible evidence does not support exact duplicate-query caching as a primary next optimization.
+- The most plausible safe reuse opportunities now are not duplicate-result caching, but:
+- better query ordering or batching against the already-built spatial structures;
+- or cheaper per-query traversal against the same boundary representation.
+- The prepared runtime-only probes should let the next online round determine whether extra time alone is enough to lower the score from the recovered `332360` plateau.
+
+### Risks / Open Questions
+
+- Visible practice has no exact duplicate queries, but hidden data still could.
+- The local runtime-only probes intentionally preserve semantics, but online scoring is still needed to learn whether runtime weight is material at the current plateau.
+- Single-run local timing is noisy, so the online oracle is more informative than small local timing differences for these artificial pads.
+
+### Next Decision
+
+- Submit the stronger runtime-only probes first to measure score sensitivity to added time at fixed semantics.
+- Use that result to choose between:
+- runtime-focused optimization of the existing safe solver;
+- or another search for hidden correctness cases not covered by the current probe family.
+
+## 2026-04-09 / v2.8
+
+### Goal
+
+- Determine whether the recovered `332360` plateau is runtime-sensitive even when geometric answer semantics are held fixed.
+
+### Method
+
+- Submitted runtime-only probe packages that add deterministic dummy work but do not alter the geometric answer logic.
+- The probes were split into:
+- build-side padding, which adds one-time overhead after preprocessing;
+- query-side padding, which adds repeated overhead to every query answer.
+
+### Experiment Summary
+
+- Online scores were:
+- `16_runtime_build_pad_small`: `332360`
+- `17_runtime_build_pad_large`: `332360`
+- `18_runtime_query_pad_small`: `328800`
+- `19_runtime_query_pad_large`: `328800`
+- `20_runtime_build_pad_heavy`: `328800`
+- `21_runtime_query_pad_medium`: `328800`
+- `22_runtime_query_pad_heavy`: `328800`
+
+### Result
+
+- This is sufficient to prove that the current `332360` plateau is runtime-sensitive.
+- Since these probes preserve answer semantics, the score drops from `332360` to `328800` cannot be explained by correctness changes.
+- Therefore the project now has evidence for both:
+- a correctness bottleneck that was previously fixed by recovering safe boundary semantics;
+- and a runtime bottleneck that can independently push the score back down even when answers stay the same.
+
+### Interpretation
+
+- Runtime is now confirmed to be a real scoring lever, not just a speculative possibility.
+- Query-side overhead is especially dangerous:
+- even the small query-padding probe dropped the score to `328800`;
+- build-side padding needed a much heavier slowdown before producing the same drop.
+- This is consistent with the problem structure: each file contains one preprocessing phase but `10000` query answers, so per-query cost amplifies much more strongly than one-time build cost.
+
+### Risks / Open Questions
+
+- The score results reveal sensitivity to runtime, but they do not identify the exact official score formula or the exact threshold at which runtime penalties start.
+- The repeated `328800` outcome across many slowed variants suggests a plateau or coarse bucket in the scoring outcome, but that bucket structure is not yet explained.
+- Hidden correctness gains may still exist elsewhere, but runtime is now proven to matter enough that further work cannot ignore it.
+
+### Next Decision
+
+- Stop spending submissions on “does runtime matter” probes; that question is now answered.
+- Focus optimization on safe reductions of per-query cost first, while preserving the recovered boundary semantics.
+- Treat one-time preprocessing cost as secondary unless a candidate change is very large, because the online evidence shows query-side slowdown hurts sooner.
+
+## 2026-04-09 / v2.9
+
+### Goal
+
+- Replace probe-driven guesswork with bottleneck-driven optimization.
+- Find out which visible paths are actually dominant, then optimize only the hot parts that are both score-safe and structurally reusable across `10000` queries.
+
+### Visible-Data Path Split
+
+- A direct mode check on the seven visible practice files showed:
+- `practice_1`, `practice_2`, `practice_4`, `practice_5`, and `practice_6` run through the convex solver;
+- `practice_3` and `practice_7` run through the general non-convex solver.
+- Therefore visible local timing is dominated by the convex path, and non-convex optimizations can be materially useful without immediately showing up as a large total improvement on the full visible set.
+
+### General-Path Profiling
+
+- A temporary profiled build was used locally on the visible non-convex cases.
+- For `practice_3`:
+- `170` queries were pure outside buckets;
+- `7407` queries were pure inside buckets;
+- `2423` queries fell into mixed buckets and required exact membership fallback;
+- mixed-bucket fallback tested about `8.26` convex cells per fallback on average;
+- nearest-boundary search ran for `8791` inside queries and visited about `6.41` BVH nodes and `12.88` leaf segments per call on average.
+- For `practice_7`:
+- `1438` queries were pure outside buckets;
+- `3027` queries were pure inside buckets;
+- `5535` queries fell into mixed buckets;
+- mixed-bucket fallback tested about `2.38` convex cells per fallback on average;
+- nearest-boundary search ran for `6209` inside queries and visited about `6.00` BVH nodes and `8.20` leaf segments per call on average.
+
+### Interpretation
+
+- On the visible non-convex cases, the main remaining per-query cost is not union membership.
+- The dominant cost is nearest-boundary search after the query has already been classified as inside.
+- This justified focusing non-convex optimization on cheaper bucket-level reuse for boundary search rather than on further point-in-union micro-tuning.
+
+### Accepted Non-Convex Optimizations
+
+- Replaced the query-time linked-list traversal inside `cellGrid` with a finalized contiguous bucket layout.
+- Removed the no-longer-needed cell stamping in single-bucket membership checks.
+- Added bucket-level seed reuse for boundary search, first as a single seed segment and then as a small shortlist derived from sample points inside the bucket.
+- These changes preserve the recovered safe boundary semantics while reducing query-time traversal overhead in the general path.
+
+### Rejected Runtime Ideas
+
+- Query reordering by spatial key was tested locally and did not produce reliable gains on the visible set.
+- Forcing the general solver on convex-visible cases was clearly slower than the dedicated convex path.
+- A convex batch solver that tried to process all queries axis-by-axis was also rejected; on large convex-visible cases it produced stable regressions.
+
+### Convex-Path Adjustment
+
+- The convex solver was simplified so that each axis stores only the query-time constants that matter:
+- axis direction components;
+- pre-folded left and right overlap offsets.
+- This keeps the convex path semantically identical while removing unnecessary interval reconstruction per query.
+
+### Output-Layer Optimization
+
+- The largest stable local speedup came from the output path rather than from another geometric micro-optimization.
+- The previous implementation built the final response with stream formatting.
+- The current implementation writes into a reserved string buffer with a dedicated fixed-`5`-decimal appender.
+- This reduces per-query formatting overhead across all cases and helps both convex and non-convex workloads.
+
+### Local Result
+
+- Two consecutive full visible-set benchmark rounds both showed a large speedup over the `332360` baseline build.
+- Representative totals were approximately:
+- baseline: `53.50 ms` and `53.60 ms`;
+- current mainline: `38.71 ms` and `38.72 ms`.
+- This is a stable local improvement of about `27%` on the visible practice set.
+
+### Risks / Open Questions
+
+- The visible set is still only a proxy for hidden scoring data.
+- A large local gain does not prove the same relative gain online, but this is the first optimization stage after `v2.8` that materially exceeds the “only a few percent” threshold.
+- The current local evidence now suggests that protocol and formatting overhead were a larger share of end-to-end time than earlier geometry-only iterations assumed.
+
+### Next Decision
+
+- Treat the current mainline as the first post-`332360` candidate that is materially faster locally, not just marginally faster.
+- Submit this version online before spending more time on lower-confidence geometry restructuring.
+- If the online score still does not move meaningfully, the next investigation should focus on hidden-data runtime composition rather than visible-set microbenchmarks alone.
