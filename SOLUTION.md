@@ -1105,3 +1105,78 @@ If exact metrics are available, record them in plain language, for example:
 - more practice-conditioned splits;
 - harder near-boundary augmentation around visible seeds;
 - then only modest additional model growth, rather than jumping immediately to very large networks.
+
+## 2026-04-08 / v1.8
+
+### Goal
+
+- Push the non-learning `Solution.cpp` branch into a more aggressive preprocessing experiment without reintroducing the hidden-score regressions caused by query-time answer repair.
+- Keep the final query semantics frozen and change only the geometry built before the boundary query stage.
+
+### Current Understanding
+
+- The `v1.7` branch already showed that preprocessing-only decomposition changes can preserve visible parity with `332360.cpp`.
+- The remaining structural weakness of the baseline family is still over-fragmentation:
+- triangulation may create many small convex parts;
+- pairwise convex cells are then also more fragmented than necessary.
+- If a score gain is still available on the pure-geometry branch, it is more likely to come from reducing that fragmentation earlier than from any final-answer patch.
+
+### Hypothesis
+
+- A simple first-merge-then-stop rule is probably not strong enough.
+- A best-first merge order should produce larger convex pieces than a local early-exit merge order, while still preserving exact area coverage.
+- For convex-part pairs, constructing the Minkowski polygon by linear edge-angle merging should be cleaner than rebuilding it from all vertex differences and then rehulling.
+- Both changes stay upstream of the query stage and therefore avoid the main failure mode of `v1.3` and `v1.5`.
+
+### Method
+
+- Replaced the local early-exit convex merge loop with a best-first merge strategy:
+- among all mergeable convex-part pairs, choose the merge with the largest merged area;
+- break ties by preferring fewer vertices in the merged polygon.
+- Replaced convex-part-pair Minkowski construction:
+- previous form: generate all `a - b` vertex differences and run a convex hull;
+- new form: build `A + (-B)` through linear edge-angle merging on canonicalized convex polygons, then normalize the resulting polygon.
+- Left the following pieces unchanged:
+- convex SAT path;
+- union-boundary extraction;
+- final nearest-boundary query semantics.
+
+### Expected Impact
+
+- Produce larger convex decomposition pieces than the earlier local merge heuristic.
+- Reduce unnecessary intermediate convex-cell fragmentation before union-boundary extraction.
+- Keep the visible answer set stable because the query stage itself is not modified.
+
+### Experiment Summary
+
+- Official practice regression was rerun on `practice_1` through `practice_7`; all seven files still finished successfully.
+- Direct output diffs against `332360.cpp` were rerun on `practice_1` through `practice_7`; after ignoring the runner's timing line, no visible MTV output differences were observed.
+- Observed total times on the seven practice files were approximately:
+- `practice_1`: 6.75 ms
+- `practice_2`: 7.20 ms
+- `practice_3`: 8.36 ms
+- `practice_4`: 7.34 ms
+- `practice_5`: 8.20 ms
+- `practice_6`: 8.26 ms
+- `practice_7`: 7.24 ms
+- average: about `7.62 ms`
+
+### Result
+
+- The more aggressive preprocessing branch still preserves visible parity with `332360.cpp`.
+- This is a materially stronger geometry-only experiment than `v1.7`, because it changes both:
+- the merge order of convex decomposition pieces;
+- the way convex-pair Minkowski cells are constructed.
+- Unlike the score-dropping query-repair branches, it still does not change the final answer after the nearest-boundary stage.
+
+### Risks / Open Questions
+
+- Best-first local merging is still heuristic and may still miss globally better convex partitions.
+- The linear convex Minkowski construction has visible parity on the practice set, but hidden robustness is still unproven.
+- Visible parity alone remains insufficient evidence for an online score gain.
+
+### Next Decision
+
+- Treat `v1.8` as the current main aggressive pure-geometry candidate in `Solution.cpp`.
+- If the online score improves, continue in the direction of better convex partition quality rather than query-time repair.
+- If the score stays flat, the next aggressive geometry-only direction should likely move from local merging heuristics toward a more principled convex partition scheme.

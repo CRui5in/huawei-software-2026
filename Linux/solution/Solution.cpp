@@ -343,22 +343,37 @@ static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, vector
     return fast_abs(mergedArea - targetArea) <= tol;
 }
 
-static vector<vector<Pt>> mergeConvexPartsGreedy(vector<vector<Pt>> parts) {
+static vector<vector<Pt>> mergeConvexPartsBestFirst(vector<vector<Pt>> parts) {
     if (parts.size() <= 1) return parts;
 
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (int i = 0; i < (int)parts.size() && !changed; ++i) {
+    while (true) {
+        int bestI = -1;
+        int bestJ = -1;
+        vector<Pt> bestMerged;
+        ld bestArea = -1;
+        int bestVertices = std::numeric_limits<int>::max();
+
+        for (int i = 0; i < (int)parts.size(); ++i) {
             for (int j = i + 1; j < (int)parts.size(); ++j) {
                 vector<Pt> merged;
                 if (!tryMergeConvexParts(parts[i], parts[j], merged)) continue;
-                parts[i] = std::move(merged);
-                parts.erase(parts.begin() + j);
-                changed = true;
-                break;
+
+                ld mergedArea = fast_abs(polygonArea2(merged)) * 0.5;
+                int mergedVertices = (int)merged.size();
+                if (mergedArea > bestArea + 1e-12 ||
+                    (fast_abs(mergedArea - bestArea) <= 1e-12 && mergedVertices < bestVertices)) {
+                    bestArea = mergedArea;
+                    bestVertices = mergedVertices;
+                    bestI = i;
+                    bestJ = j;
+                    bestMerged = std::move(merged);
+                }
             }
         }
+
+        if (bestI == -1) break;
+        parts[bestI] = std::move(bestMerged);
+        parts.erase(parts.begin() + bestJ);
     }
     return parts;
 }
@@ -369,7 +384,7 @@ static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
     vector<vector<Pt>> parts;
     parts.reserve(tris.size());
     for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
-    return mergeConvexPartsGreedy(std::move(parts));
+    return mergeConvexPartsBestFirst(std::move(parts));
 }
 
 struct HalfPlane {
@@ -421,13 +436,59 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
 }
 
 static PolyCell convexPairMinkowskiCell(const vector<Pt>& pa, const vector<Pt>& pb) {
-    vector<Pt> pts;
-    pts.reserve(pa.size() * pb.size());
-    for (const auto& a : pa) {
-        for (const auto& b : pb) pts.push_back(a - b);
+    auto makeNegReversed = [&](const vector<Pt>& poly) {
+        vector<Pt> out;
+        out.reserve(poly.size());
+        for (int i = (int)poly.size() - 1; i >= 0; --i) out.push_back(poly[i] * (-1));
+        rotateToCanonicalStart(out);
+        return out;
+    };
+
+    vector<Pt> qa = pa;
+    vector<Pt> qb = makeNegReversed(pb);
+    rotateToCanonicalStart(qa);
+
+    int na = (int)qa.size();
+    int nb = (int)qb.size();
+    vector<Pt> path;
+    path.reserve(na + nb + 1);
+    path.push_back(qa[0] + qb[0]);
+
+    int ia = 0;
+    int ib = 0;
+    while (ia < na || ib < nb) {
+        Pt ea{0, 0};
+        Pt eb{0, 0};
+        bool hasa = ia < na;
+        bool hasb = ib < nb;
+        if (hasa) ea = qa[(ia + 1) % na] - qa[ia % na];
+        if (hasb) eb = qb[(ib + 1) % nb] - qb[ib % nb];
+
+        if (hasa && (!hasb || cross(ea, eb) > sep_eps)) {
+            path.push_back(path.back() + ea);
+            ++ia;
+        } else if (hasb && (!hasa || cross(ea, eb) < -sep_eps)) {
+            path.push_back(path.back() + eb);
+            ++ib;
+        } else {
+            if (hasa && hasb) {
+                path.push_back(path.back() + ea + eb);
+                ++ia;
+                ++ib;
+            } else if (hasa) {
+                path.push_back(path.back() + ea);
+                ++ia;
+            } else if (hasb) {
+                path.push_back(path.back() + eb);
+                ++ib;
+            } else {
+                break;
+            }
+        }
     }
 
-    vector<Pt> hull = convexHull(pts);
+    if (!path.empty() && samePt(path.front(), path.back())) path.pop_back();
+    vector<Pt> hull = convexHull(std::move(path));
     PolyCell res;
     if (hull.size() >= 3) {
         ld a2 = polygonArea2(hull);
