@@ -1180,3 +1180,38 @@ If exact metrics are available, record them in plain language, for example:
 - Treat `v1.8` as the current main aggressive pure-geometry candidate in `Solution.cpp`.
 - If the online score improves, continue in the direction of better convex partition quality rather than query-time repair.
 - If the score stays flat, the next aggressive geometry-only direction should likely move from local merging heuristics toward a more principled convex partition scheme.
+
+## 2026-04-08 / v1.9
+
+### Observation
+
+- The `v1.8` online result dropped sharply again, from the stable `332360` line down to about `208693`.
+- This failure is much larger than the earlier `328800` regressions from query-time answer repair.
+- Therefore the new aggressive preprocessing changes introduced a broad hidden-correctness problem rather than a small local error.
+
+### Failure Analysis
+
+- Two global geometry changes were introduced together in `v1.8`:
+- best-first convex-part merging after triangulation;
+- linear convex-convex Minkowski construction by edge-angle merging.
+- The visible practice set still matched `332360.cpp`, so the failure is hidden-only.
+- The most likely causes are:
+- the linear convex Minkowski construction changed the cell geometry too aggressively; even if it works on visible cases, its starting-point and edge-order assumptions are stricter than the previous all-pairs-then-hull construction;
+- the more aggressive convex merging changed the decomposition globally, which in turn changed the downstream union-boundary extraction path on hidden shapes in ways not covered by the visible practice set.
+- In other words, `v1.8` appears to have broken the exact geometry built upstream of the query stage, not merely changed performance.
+
+### Conclusion
+
+- The pure-geometry branch has now produced two distinct hidden-score regressions:
+- query-time answer repair dropped the score to about `328800`;
+- aggressive preprocessing restructuring dropped the score to about `208693`.
+- This is strong evidence that large global modifications of the current exact pipeline are too risky without hidden-style counterexample evidence.
+
+### Decision
+
+- Roll back `Solution.cpp` to the known stable `332360`-family semantics:
+- no convex-part merging in preprocessing;
+- convex-pair Minkowski cells revert to the all-pairs vertex-difference hull construction.
+- Treat the stable baseline as frozen again.
+- The next geometry-only optimization should no longer be broad heuristic restructuring.
+- Any future change must first be justified by explicit hidden-style counterexample mining, and should be narrow enough that it does not alter the visible output set or the whole upstream cell geometry at once.
