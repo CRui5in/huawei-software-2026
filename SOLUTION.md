@@ -1972,3 +1972,70 @@ If exact metrics are available, record them in plain language, for example:
 - Promote stream-on-read to the mainline.
 - Keep the `336080` code path itself as the behavioral anchor, and avoid mixing in the weaker sampling and fast-input experiments for now.
 - Submit this new version online before reopening lower-confidence acceleration ideas.
+
+## 2026-04-09 / v2.12
+
+### Online Result
+
+- The stream-on-read mainline was submitted online and the score increased again, from `336080` to `340220`.
+
+### Goal
+
+- Continue pushing beyond the new `340220` anchor without demoting solver stability.
+- Focus on larger runtime levers, especially the convex-dominant visible path and exact-search accelerators suggested by the earlier profiling work.
+
+### Experiments Run After `340220`
+
+- Convex solver structure-of-arrays refactor:
+- split axis data into separate arrays instead of a small struct-per-axis layout;
+- preserved exact SAT semantics;
+- local result: not stable enough, and often slower than the `340220` anchor.
+
+- General-path finer `queryGrid` experiment:
+- added a separate, denser query grid only for bucket purity and boundary seed reuse;
+- used it as a sampling-style exact accelerator, not as an approximate answer generator;
+- local result: mixed; `practice_3` sometimes improved, `practice_7` often regressed slightly, and the full-set gain was not reliable enough.
+
+- `getchar_unlocked`-style fast input experiment:
+- replaced the standard formatted input path with a character scanner while keeping the same stream-on-read control flow;
+- local result: small but repeatable gains in some rounds, roughly in the low-single-digit percent range;
+- not strong enough by itself to justify promotion as the sole next online candidate.
+
+- Faster fixed-`5` formatter experiment:
+- replaced the current decimal writer with a `to_chars` + digit-pair-table variant;
+- local result: also a modest but not dominant gain on some rounds.
+
+- Combined fast-input + faster-formatter experiment:
+- stacked the two low-risk pipeline optimizations above;
+- local result: some rounds were clearly faster than the `340220` anchor, but the gain was still not stable enough across repeated full-set runs to justify promotion without further refinement.
+
+### Interpretation
+
+- The mainline up to `340220` is still the best evidence-backed version.
+- After that point, the next explored candidates mostly produced moderate or noisy gains rather than another step-function improvement.
+- This suggests the next score jump probably requires either:
+- a stronger exact accelerator for the general path than the tested finer query grid;
+- or a more fundamental convex-path/query-pipeline redesign than the tested SoA and I/O micro-optimizations.
+
+### Sampling Assessment
+
+- Sampling remains a valid idea only as an exact-search accelerator.
+- It is still not acceptable as a direct approximation mechanism for the final MTV.
+- The cleanest safe use remains:
+- candidate shortlist generation;
+- bucket purity hints;
+- or initial upper bounds before the exact nearest-boundary search.
+- The tested finer-grid implementation did not yet produce stable enough returns, so the idea stays alive conceptually but is not promoted in its current form.
+
+### Current Best Version
+
+- The mainline remains the online-verified `340220` version.
+- No post-`340220` experiment in this round was strong enough to replace it.
+
+### Next Decision
+
+- Keep `340220` as the stable submission anchor.
+- Continue searching for a larger exact runtime reduction rather than merging noisy low-single-digit optimizations.
+- The most promising next directions are:
+- a stronger general-path exact accelerator built around better boundary candidate pruning;
+- or a convex-path reformulation with a clearer asymptotic or constant-factor win than the tested SoA refactor.
