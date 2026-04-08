@@ -1,0 +1,7 @@
+tmp/
+
+# Local run artifacts
+Linux/data/*.out
+Linux/demos/Solution
+Linux/solution/Solution
+Win/demos/*.class
