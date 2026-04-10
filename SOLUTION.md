@@ -3289,3 +3289,56 @@ If exact metrics are available, record them in plain language, for example:
 - if `route_28fd087` beats baseline, revisit the one-side-convex exact-build path;
 - if `nocache_f25d79b` beats baseline, hidden query streams are likely mostly non-repeated and cache overhead should be reduced or removed;
 - if both lose, keep the current stable candidate and focus next on exact boundary construction rather than routing or cache policy.
+
+## 2026-04-10 / formal-round safety margin reduction and output precision experiments
+
+### Goal
+
+- Test whether formal-round scoring benefits from shorter output vectors achieved by reducing the safety margin.
+- Then test whether higher output precision (8 decimal places) can further shorten vectors.
+
+### Experiment 1: Margin 2e-5 → 5e-6 (5 decimal places)
+
+- Reduced `inflateVector` margin from `2e-5` to `5e-6` in all three solver paths.
+- This produces output vectors that are approximately `1.5e-5` shorter on average.
+- Online result: score improved from `787849` to `793895`.
+- Interpretation: confirmed that shorter vectors directly improve the formal-round score.
+
+### Experiment 2: 8 decimal places + margin 2e-8
+
+- Changed output from 5 to 8 decimal places to reduce rounding error from `±5e-6` to `±5e-9`.
+- Reduced safety margin to `2e-8` to match the higher precision.
+- Online result: score dropped catastrophically from `793895` to `335283`.
+- Root cause: the `2e-8` margin was far too small to cover accumulated numerical error from the geometry pipeline (nearest-boundary computation, BVH traversal, etc.). Many queries failed correctness checks.
+
+### Experiment 3: 8 decimal places + margin 5e-6
+
+- Restored safety margin to `5e-6` but kept 8 decimal places.
+- Online result: score was `666930`, still a major regression from `793895`.
+- Root cause: the 5-decimal rounding in `appendFixed5` acts as an implicit additional safety margin (roughly `+2.5e-6` on average from rounding bias). By switching to 8 decimal places, this implicit boost was removed, and the effective margin dropped from roughly `7.5e-6` (5e-6 margin + 2.5e-6 rounding) to `5.0e-6` (5e-6 margin + negligible rounding). Some hidden test cases depend on the extra `2.5e-6`.
+
+### Conclusion
+
+- The optimal proven configuration is `5 decimal places + 5e-6 margin`.
+- The 5-decimal rounding provides an essential implicit safety buffer that must not be removed.
+- This is a hard constraint: further margin reduction below `5e-6` with 5-decimal output is unsafe.
+- Higher output precision (8+ decimals) is also unsafe because it removes the implicit rounding buffer.
+
+### Experiment 4: Convex path SAT solver switch
+
+- Replaced `ConvexRegionSolver` (Minkowski polygon + BVH nearest-boundary) with `ConvexSolver` (SAT axis scan) for convex-convex polygon pairs.
+- Both produce identical MTV vectors verified by byte-identical output comparison on `practice_1`.
+- SAT is faster: no Minkowski polygon construction, no BVH recursion, just a linear scan.
+- Hull fallback path still uses `ConvexRegionSolver` since it needs the Minkowski polygon representation.
+
+### Current Best Version
+
+- `Linux_new/solution/Solution.cpp` at commit `6e3335c`.
+- Configuration: 5 decimal places, `5e-6` safety margin, SAT for convex path.
+- Best online score: `793895` (from the margin reduction alone; SAT switch not yet separately online-verified).
+
+### Next Decision
+
+- Submit the current version (margin + SAT) to see if the SAT speed improvement adds to the margin improvement.
+- If score improves or stays stable, the SAT switch is confirmed safe online.
+- Future optimization should focus on speed improvements that preserve the proven output semantics, not on further margin or precision changes.
