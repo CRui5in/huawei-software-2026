@@ -9,6 +9,7 @@
 #include <limits>
 #include <numeric>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using std::array;
@@ -106,6 +107,19 @@ static inline Box mergeBox(const Box& a, const Box& b) {
     c.minx = std::min(a.minx, b.minx); c.maxx = std::max(a.maxx, b.maxx);
     c.miny = std::min(a.miny, b.miny); c.maxy = std::max(a.maxy, b.maxy);
     return c;
+}
+
+static inline Box shiftBox(const Box& b, const Pt& s) {
+    Box c;
+    c.minx = b.minx + s.x; c.maxx = b.maxx + s.x;
+    c.miny = b.miny + s.y; c.maxy = b.maxy + s.y;
+    return c;
+}
+
+static inline bool boxOverlapShifted(const Box& a, const Box& b, const Pt& s, ld e = 0) {
+    if (a.maxx < b.minx + s.x - e || b.maxx + s.x < a.minx - e) return false;
+    if (a.maxy < b.miny + s.y - e || b.maxy + s.y < a.miny - e) return false;
+    return true;
 }
 
 static ld polygonArea2(const vector<Pt>& p) {
@@ -379,6 +393,159 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
     return tris;
 }
 
+static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
+    vector<Pt> poly = {tri[0], tri[1], tri[2]};
+    if (polygonArea2(poly) < 0) std::reverse(poly.begin(), poly.end());
+    rotateToCanonicalStart(poly);
+    return poly;
+}
+
+struct VertexKey {
+    long long x = 0;
+    long long y = 0;
+
+    bool operator==(const VertexKey& o) const { return x == o.x && y == o.y; }
+    bool operator<(const VertexKey& o) const { return x != o.x ? x < o.x : y < o.y; }
+};
+
+struct VertexKeyHash {
+    std::size_t operator()(const VertexKey& v) const noexcept {
+        std::size_t h = (std::size_t)(std::uint64_t)v.x;
+        h ^= (std::size_t)(std::uint64_t)v.y + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct EdgeKey {
+    VertexKey a;
+    VertexKey b;
+
+    bool operator==(const EdgeKey& o) const { return a == o.a && b == o.b; }
+};
+
+struct EdgeKeyHash {
+    std::size_t operator()(const EdgeKey& e) const noexcept {
+        std::size_t h = VertexKeyHash{}(e.a);
+        h ^= VertexKeyHash{}(e.b) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+static inline VertexKey buildVertexKey(const Pt& p) {
+    static constexpr ld vertexKeyStep = 1e-10;
+    return {std::llround(p.x / vertexKeyStep), std::llround(p.y / vertexKeyStep)};
+}
+
+static inline EdgeKey buildEdgeKey(const Pt& a, const Pt& b) {
+    VertexKey ka = buildVertexKey(a);
+    VertexKey kb = buildVertexKey(b);
+    if (kb < ka) std::swap(ka, kb);
+    return {ka, kb};
+}
+
+static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, ld areaA, ld areaB, vector<Pt>& merged) {
+    vector<Pt> pts;
+    pts.reserve(a.size() + b.size());
+    pts.insert(pts.end(), a.begin(), a.end());
+    pts.insert(pts.end(), b.begin(), b.end());
+
+    vector<Pt> hull = convexHull(std::move(pts));
+    if (hull.size() < 3) return false;
+
+    ld areaHull = fast_abs(polygonArea2(hull)) * 0.5;
+    ld areaSum = areaA + areaB;
+    ld areaTol = 1e-9 * std::max<ld>(1.0, areaSum);
+    if (fast_abs(areaHull - areaSum) > areaTol) return false;
+
+    rotateToCanonicalStart(hull);
+    merged = std::move(hull);
+    return true;
+}
+
+static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
+    if (isConvexCCW(poly)) return {poly};
+    auto tris = triangulateEarClipping(poly);
+    vector<vector<Pt>> parts;
+    parts.reserve(tris.size());
+    for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
+    if (parts.size() <= 1) return parts;
+
+    int n = (int)parts.size();
+    vector<ld> area(n, 0);
+    vector<char> alive(n, 1);
+    vector<vector<int>> nbrs(n);
+    for (int i = 0; i < n; ++i) area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
+
+    std::unordered_map<EdgeKey, int, EdgeKeyHash> edgeOwner;
+    edgeOwner.reserve((size_t)n * 8 + 1);
+    for (int i = 0; i < n; ++i) {
+        int m = (int)parts[i].size();
+        for (int j = 0; j < m; ++j) {
+            EdgeKey key = buildEdgeKey(parts[i][j], parts[i][(j + 1) % m]);
+            auto it = edgeOwner.find(key);
+            if (it == edgeOwner.end()) {
+                edgeOwner.emplace(key, i);
+            } else {
+                int u = it->second;
+                nbrs[i].push_back(u);
+                nbrs[u].push_back(i);
+            }
+        }
+    }
+
+    auto normalizeNbrs = [&](int id) {
+        auto& v = nbrs[id];
+        v.erase(std::remove_if(v.begin(), v.end(), [&](int x) { return x == id || !alive[x]; }), v.end());
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    for (int i = 0; i < n; ++i) normalizeNbrs(i);
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int i = 0; i < n && !changed; ++i) {
+            if (!alive[i]) continue;
+            normalizeNbrs(i);
+            vector<int> currentNbrs = nbrs[i];
+            for (int j : currentNbrs) {
+                if (!alive[j] || i == j) continue;
+
+                vector<Pt> merged;
+                if (!tryMergeConvexParts(parts[i], parts[j], area[i], area[j], merged)) continue;
+
+                vector<int> mergedNbrs = nbrs[i];
+                mergedNbrs.insert(mergedNbrs.end(), nbrs[j].begin(), nbrs[j].end());
+
+                parts[i] = std::move(merged);
+                area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
+                alive[j] = 0;
+
+                for (int u : mergedNbrs) {
+                    if (!alive[u] || u == i || u == j) continue;
+                    auto& adj = nbrs[u];
+                    for (int& x : adj) {
+                        if (x == j) x = i;
+                    }
+                    normalizeNbrs(u);
+                }
+
+                nbrs[i] = std::move(mergedNbrs);
+                normalizeNbrs(i);
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    vector<vector<Pt>> mergedParts;
+    mergedParts.reserve(parts.size());
+    for (int i = 0; i < n; ++i) {
+        if (alive[i]) mergedParts.push_back(std::move(parts[i]));
+    }
+    return mergedParts;
+}
+
 struct HalfPlane { Pt n; ld rhs; };
 
 struct PolyCell {
@@ -433,6 +600,29 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
             buildHalfPlanes(res);
         } else {
             res.p.clear();
+        }
+    }
+    return res;
+}
+
+static PolyCell convexPairMinkowskiCell(const vector<Pt>& pa, const vector<Pt>& pb) {
+    vector<Pt> pts;
+    pts.reserve(pa.size() * pb.size());
+    for (const auto& a : pa) {
+        for (const auto& b : pb) pts.push_back(a - b);
+    }
+
+    vector<Pt> hull = convexHull(pts);
+    PolyCell res;
+    if (hull.size() >= 3) {
+        ld a2 = polygonArea2(hull);
+        if (fast_abs(a2) > sep_eps) {
+            if (a2 < 0) std::reverse(hull.begin(), hull.end());
+            rotateToCanonicalStart(hull);
+            res.box = boxOf(hull);
+            res.area = fast_abs(a2) * 0.5;
+            res.p = std::move(hull);
+            buildHalfPlanes(res);
         }
     }
     return res;
@@ -1242,15 +1432,12 @@ struct GeneralSolver {
         return bestp - q;
     }
 
-    void build(const vector<Pt>& A, const vector<Pt>& B) {
-        auto trisA = triangulateEarClipping(A);
-        auto trisB = triangulateEarClipping(B);
-
+    void buildFromParts(const vector<vector<Pt>>& partsA, const vector<vector<Pt>>& partsB) {
         vector<PolyCell> raw;
-        raw.reserve(trisA.size() * trisB.size());
-        for (const auto& ta : trisA) {
-            for (const auto& tb : trisB) {
-                PolyCell cell = triMinkowskiCell(ta, tb);
+        raw.reserve(partsA.size() * partsB.size());
+        for (const auto& pa : partsA) {
+            for (const auto& pb : partsB) {
+                PolyCell cell = convexPairMinkowskiCell(pa, pb);
                 if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
             }
         }
@@ -1273,6 +1460,10 @@ struct GeneralSolver {
         buildBucketStates();
         buildSegBVHIndex();
         buildBucketSeeds();
+    }
+
+    void build(const vector<Pt>& A, const vector<Pt>& B) {
+        buildFromParts(buildConvexParts(A), buildConvexParts(B));
     }
 
     Pt solve(const Pt& q) const {
@@ -1452,6 +1643,326 @@ struct ConvexRegionSolver {
     }
 };
 
+struct PolyPointLocator {
+    vector<Pt> poly;
+    Box box;
+    int ny = 0;
+    ld miny = 0, dy = 1;
+    vector<vector<int>> buckets;
+    Pt interior{0, 0};
+
+    inline int clampY(ld y) const {
+        return std::max(0, std::min((int)((y - miny) / dy), ny - 1));
+    }
+
+    int pointState(const Pt& q) const {
+        if (poly.empty() || !box.contains(q, bound_eps)) return 0;
+        int bid = clampY(q.y);
+        bool inside = false;
+
+        for (int ei : buckets[bid]) {
+            const Pt& a = poly[ei];
+            const Pt& b = poly[(ei + 1) % poly.size()];
+            if (pointOnSegmentInclusive(q, a, b, bound_eps)) return 1;
+
+            bool upA = a.y > q.y;
+            bool upB = b.y > q.y;
+            if (upA == upB) continue;
+
+            ld xcross = a.x + (b.x - a.x) * ((q.y - a.y) / (b.y - a.y));
+            if (xcross > q.x + bound_eps) inside = !inside;
+        }
+        return inside ? 2 : 0;
+    }
+
+    void build(const vector<Pt>& src) {
+        poly = src;
+        box = boxOf(poly);
+        ld h = std::max<ld>(1e-6, box.maxy - box.miny);
+        ny = std::max(16, (int)std::sqrt((ld)poly.size()) * 4 + 1);
+        miny = box.miny;
+        dy = h / ny;
+        buckets.assign(ny, {});
+
+        for (int i = 0; i < (int)poly.size(); ++i) {
+            const Pt& a = poly[i];
+            const Pt& b = poly[(i + 1) % poly.size()];
+            int y0 = clampY(std::min(a.y, b.y));
+            int y1 = clampY(std::max(a.y, b.y));
+            for (int y = y0; y <= y1; ++y) buckets[y].push_back(i);
+        }
+
+        ld diag = std::hypot(box.maxx - box.minx, box.maxy - box.miny);
+        for (int i = 0; i < (int)poly.size(); ++i) {
+            const Pt& a = poly[i];
+            const Pt& b = poly[(i + 1) % poly.size()];
+            Pt e = b - a;
+            ld len = std::sqrt(std::max<ld>(0, norm2(e)));
+            if (len <= dedup_eps) continue;
+
+            Pt mid = (a + b) * 0.5;
+            Pt inward{-e.y / len, e.x / len};
+            ld delta = std::max<ld>(1e-8, std::min<ld>(len * 1e-5, std::max<ld>(1e-8, diag * 1e-8)));
+            Pt cand = mid + inward * delta;
+            if (pointState(cand) == 2) {
+                interior = cand;
+                return;
+            }
+        }
+
+        ld cx = 0, cy = 0;
+        for (const auto& p : poly) {
+            cx += p.x;
+            cy += p.y;
+        }
+        Pt centroid{cx / poly.size(), cy / poly.size()};
+        if (pointState(centroid) == 2) {
+            interior = centroid;
+            return;
+        }
+
+        interior = poly[0];
+    }
+};
+
+struct PolyEdgeBVH {
+    struct Node { Box box; int l = -1, r = -1, start = 0, cnt = 0; };
+
+    vector<Segment> segs;
+    vector<int> ord;
+    vector<Node> tree;
+    int root = -1;
+    Box box;
+
+    static bool properIntersect(const Pt& a, const Pt& b, const Pt& c, const Pt& d) {
+        ld c1 = cross(a, b, c), c2 = cross(a, b, d);
+        ld c3 = cross(c, d, a), c4 = cross(c, d, b);
+        return (((c1 > sep_eps && c2 < -sep_eps) || (c1 < -sep_eps && c2 > sep_eps)) &&
+                ((c3 > sep_eps && c4 < -sep_eps) || (c3 < -sep_eps && c4 > sep_eps)));
+    }
+
+    int buildNode(int l, int r) {
+        int id = (int)tree.size();
+        tree.push_back({});
+
+        if (r - l <= 8) {
+            Box b;
+            for (int i = l; i < r; ++i) {
+                b.add(segs[ord[i]].a);
+                b.add(segs[ord[i]].b);
+            }
+            tree[id].box = b;
+            tree[id].start = l;
+            tree[id].cnt = r - l;
+            return id;
+        }
+
+        Box whole;
+        for (int i = l; i < r; ++i) {
+            whole.add(segs[ord[i]].a);
+            whole.add(segs[ord[i]].b);
+        }
+
+        bool splitX = (whole.maxx - whole.minx) >= (whole.maxy - whole.miny);
+        int m = (l + r) >> 1;
+        std::nth_element(ord.begin() + l, ord.begin() + m, ord.begin() + r, [&](int i, int j) {
+            ld ci = splitX ? segs[i].cx : segs[i].cy;
+            ld cj = splitX ? segs[j].cx : segs[j].cy;
+            if (fast_abs(ci - cj) > dedup_eps) return ci < cj;
+            ld di = splitX ? segs[i].cy : segs[i].cx;
+            ld dj = splitX ? segs[j].cy : segs[j].cx;
+            return di < dj;
+        });
+
+        int L = buildNode(l, m), R = buildNode(m, r);
+        tree[id].l = L;
+        tree[id].r = R;
+        tree[id].box = mergeBox(tree[L].box, tree[R].box);
+        return id;
+    }
+
+    void build(const vector<Pt>& poly) {
+        segs.clear();
+        segs.reserve(poly.size());
+        box = Box();
+        for (int i = 0; i < (int)poly.size(); ++i) {
+            Segment seg;
+            seg.a = poly[i];
+            seg.b = poly[(i + 1) % poly.size()];
+            seg.ab = seg.b - seg.a;
+            seg.len2 = norm2(seg.ab);
+            seg.cx = seg.a.x + seg.b.x;
+            seg.cy = seg.a.y + seg.b.y;
+            seg.box = Box();
+            seg.box.add(seg.a);
+            seg.box.add(seg.b);
+            segs.push_back(seg);
+            box.add(seg.a);
+            box.add(seg.b);
+        }
+        ord.resize(segs.size());
+        std::iota(ord.begin(), ord.end(), 0);
+        tree.clear();
+        tree.reserve(segs.size() * 2 + 1);
+        root = segs.empty() ? -1 : buildNode(0, (int)segs.size());
+    }
+
+    bool hasProperIntersectionDfs(int ua, const PolyEdgeBVH& other, int ub, const Pt& shift) const {
+        const Node& a = tree[ua];
+        const Node& b = other.tree[ub];
+        if (!boxOverlapShifted(a.box, b.box, shift, bound_eps)) return false;
+
+        if (a.cnt > 0 && b.cnt > 0) {
+            for (int ia = 0; ia < a.cnt; ++ia) {
+                const Segment& sa = segs[ord[a.start + ia]];
+                for (int ib = 0; ib < b.cnt; ++ib) {
+                    const Segment& sb0 = other.segs[other.ord[b.start + ib]];
+                    Pt c = sb0.a + shift;
+                    Pt d = sb0.b + shift;
+                    if (properIntersect(sa.a, sa.b, c, d)) return true;
+                }
+            }
+            return false;
+        }
+
+        if (a.cnt > 0) {
+            return hasProperIntersectionDfs(ua, other, b.l, shift) ||
+                   hasProperIntersectionDfs(ua, other, b.r, shift);
+        }
+        if (b.cnt > 0) {
+            return hasProperIntersectionDfs(a.l, other, ub, shift) ||
+                   hasProperIntersectionDfs(a.r, other, ub, shift);
+        }
+
+        ld areaA = (a.box.maxx - a.box.minx) * (a.box.maxy - a.box.miny);
+        ld areaB = (b.box.maxx - b.box.minx) * (b.box.maxy - b.box.miny);
+        if (areaA >= areaB) {
+            return hasProperIntersectionDfs(a.l, other, ub, shift) ||
+                   hasProperIntersectionDfs(a.r, other, ub, shift);
+        }
+        return hasProperIntersectionDfs(ua, other, b.l, shift) ||
+               hasProperIntersectionDfs(ua, other, b.r, shift);
+    }
+
+    bool hasProperIntersection(const PolyEdgeBVH& other, const Pt& shift) const {
+        if (root == -1 || other.root == -1) return false;
+        if (!boxOverlapShifted(box, other.box, shift, bound_eps)) return false;
+        return hasProperIntersectionDfs(root, other, other.root, shift);
+    }
+};
+
+struct PolygonOverlapOracle {
+    Box boxA, boxB;
+    PolyEdgeBVH edgesA, edgesB;
+    PolyPointLocator locA, locB;
+
+    void build(const vector<Pt>& A, const vector<Pt>& B) {
+        boxA = boxOf(A);
+        boxB = boxOf(B);
+        edgesA.build(A);
+        edgesB.build(B);
+        locA.build(A);
+        locB.build(B);
+    }
+
+    bool overlaps(const Pt& shift) const {
+        if (!boxOverlap(boxA, shiftBox(boxB, shift), bound_eps)) return false;
+        if (edgesA.hasProperIntersection(edgesB, shift)) return true;
+        if (locA.pointState(locB.interior + shift) == 2) return true;
+        if (locB.pointState(locA.interior - shift) == 2) return true;
+        return false;
+    }
+};
+
+struct LargeSolver {
+    ConvexSolver approx;
+    ConvexRegionSolver hull;
+    PolygonOverlapOracle oracle;
+
+    static Pt cleanAnswer(Pt ans) {
+        if (fast_abs(ans.x) < 5e-13) ans.x = 0;
+        if (fast_abs(ans.y) < 5e-13) ans.y = 0;
+        return ans;
+    }
+
+    bool refineDirection(const Pt& q, const Pt& base, ld loWhenValid, ld hiCap, Pt& out) const {
+        ld len2 = norm2(base);
+        if (len2 <= dedup_eps) return false;
+
+        ld hi = std::sqrt(len2);
+        Pt dir = base / hi;
+        bool valid = !oracle.overlaps(q + dir * hi);
+        ld lo = valid ? std::max<ld>(0, loWhenValid) : hi;
+        Pt fallback{0, 0};
+        bool haveFallback = false;
+        if (valid) {
+            fallback = cleanAnswer(inflateVector(dir * hi, 2e-5));
+            haveFallback = !oracle.overlaps(q + fallback);
+        }
+
+        if (!valid) {
+            hiCap = std::max(hiCap, hi);
+            for (int rep = 0; rep < 6 && !valid && hi + 1e-12 < hiCap; ++rep) {
+                ld nxt = std::min(hiCap, hi * 1.5 + 1e-12);
+                if (nxt <= hi + 1e-12) break;
+                hi = nxt;
+                valid = !oracle.overlaps(q + dir * hi);
+            }
+            if (!valid) return false;
+            fallback = cleanAnswer(inflateVector(dir * hi, 2e-5));
+            haveFallback = !oracle.overlaps(q + fallback);
+        }
+
+        for (int it = 0; it < 18; ++it) {
+            ld mid = (lo + hi) * 0.5;
+            Pt probe = dir * mid;
+            if (oracle.overlaps(q + probe)) lo = mid;
+            else hi = mid;
+        }
+
+        Pt ans = inflateVector(dir * hi, 2e-5);
+        if (oracle.overlaps(q + ans)) {
+            if (haveFallback) {
+                out = fallback;
+                return true;
+            }
+            return false;
+        }
+        out = cleanAnswer(ans);
+        return true;
+    }
+
+    void build(const vector<Pt>& A, const vector<Pt>& B) {
+        approx.configure(128, 0);
+        approx.build(A, B);
+        hull.build(convexHull(A), convexHull(B), 2e-5);
+        oracle.build(A, B);
+    }
+
+    Pt solve(const Pt& q) const {
+        if (!oracle.overlaps(q)) return {0, 0};
+
+        Pt hullAns = hull.solve(q);
+        if (norm2(hullAns) <= dedup_eps) return {0, 0};
+        ld hullLen = std::sqrt(std::max<ld>(0, norm2(hullAns)));
+
+        Pt best = hullAns;
+        Pt refined;
+        if (refineDirection(q, hullAns, 0, hullLen, refined)) best = refined;
+
+        Pt cand = approx.solve(q);
+        if (norm2(cand) > dedup_eps) {
+            Pt improved;
+            ld cap = std::max<ld>(hullLen * 4 + 1e-4, std::sqrt(norm2(cand)));
+            if (refineDirection(q, cand, 0, cap, improved) && norm2(improved) + 1e-18 < norm2(best)) {
+                best = improved;
+            }
+        }
+
+        return cleanAnswer(best);
+    }
+};
+
 // 核心优化 3：抛弃沉重的 unordered_map，手写 O(1) 无内存碎片高速缓存表
 class FastCache {
     struct Entry { std::uint64_t kx, ky; Pt v; bool full = false; };
@@ -1496,20 +2007,20 @@ public:
 
 struct Solver {
     bool convexMode = false;
-    bool hullMode = false;
+    bool largeMode = false;
     ConvexRegionSolver convex;
-    ConvexRegionSolver hull;
+    LargeSolver large;
     GeneralSolver general;
     mutable FastCache queryCache;
 
-    static bool shouldUseApprox(const vector<Pt>& A, const vector<Pt>& B) {
-        long long nA = (long long)A.size();
-        long long nB = (long long)B.size();
-        long long triA = std::max<long long>(1, nA - 2);
-        long long triB = std::max<long long>(1, nB - 2);
-        long long triProduct = triA * triB;
-        long long vertexProduct = nA * nB;
-        return triProduct > 9000 || vertexProduct > 12000;
+    static bool shouldUseLargeFromParts(const vector<vector<Pt>>& partsA, const vector<vector<Pt>>& partsB) {
+        long long partProduct = (long long)partsA.size() * (long long)partsB.size();
+        long long totalVertA = 0, totalVertB = 0;
+        for (const auto& p : partsA) totalVertA += (long long)p.size();
+        for (const auto& p : partsB) totalVertB += (long long)p.size();
+        long long workEstimate = totalVertA * totalVertB;
+
+        return partProduct > 20000 || workEstimate > 600000;
     }
 
     void build(vector<Pt> A, vector<Pt> B) {
@@ -1518,20 +2029,22 @@ struct Solver {
         if (polygonArea2(B) < 0) std::reverse(B.begin(), B.end());
 
         convexMode = isConvexCCW(A) && isConvexCCW(B);
-        hullMode = false;
+        largeMode = false;
 
         if (convexMode) {
             convex.build(A, B, 2e-5);
             return;
         }
 
-        if (shouldUseApprox(A, B)) {
-            hullMode = true;
-            hull.build(convexHull(A), convexHull(B), 2e-5);
+        auto partsA = buildConvexParts(A);
+        auto partsB = buildConvexParts(B);
+        if (shouldUseLargeFromParts(partsA, partsB)) {
+            largeMode = true;
+            large.build(A, B);
             return;
         }
 
-        general.build(A, B);
+        general.buildFromParts(partsA, partsB);
     }
 
     void initCache(int queriesCount) {
@@ -1544,7 +2057,7 @@ struct Solver {
 
         Pt result;
         if (convexMode) result = convex.solve(q);
-        else if (hullMode) result = hull.solve(q);
+        else if (largeMode) result = large.solve(q);
         else result = general.solve(q);
         queryCache.insert(q.x, q.y, result);
         return result;

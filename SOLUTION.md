@@ -3019,3 +3019,146 @@ If exact metrics are available, record them in plain language, for example:
 - The next direction should be one of:
 - a stronger exact convex-region nearest-boundary data structure with firmer `O(log H)` behavior;
 - or a better large non-convex fallback criterion that spends the exact general preprocessing budget only when it is genuinely affordable.
+
+## 2026-04-10 / formal-round adaptive exact-range expansion
+
+### Goal
+
+- Improve on the current hidden score level reported after the `630000 -> Solution.cpp` promotion.
+- Recover exact non-convex solving on more large inputs without blindly removing the safety fallback.
+
+### Current Understanding
+
+- The prior formal-round baseline after the `630000` promotion was robust, but its large-instance policy was still conservative:
+- if the raw polygon sizes looked too large, it fell back to a hull-based safe solver;
+- that fallback preserved correctness, but it could overestimate the needed vector badly on concave inputs.
+- The old formal-round branch from the previous commit already contained one useful idea that was lost during the `630000` promotion:
+- decompose into triangles;
+- greedily merge adjacent convex pieces when their union remains convex by area conservation;
+- then build Minkowski cells on merged convex parts instead of on raw triangles.
+
+### Hypothesis
+
+- The right cutoff should depend on merged convex-part complexity, not on raw vertex counts.
+- If convex merging collapses a large simple polygon into only a few convex parts, then the exact general path is still affordable and should beat the hull fallback on vector quality.
+
+### Method
+
+- Restored the conservative convex-part merge machinery into the active formal-round solver:
+- triangle parts are built first;
+- adjacent parts sharing an edge are merged only when the convex hull of their combined vertices preserves area within a tight tolerance;
+- the general exact path now builds Minkowski cells from merged convex parts.
+- Changed the general/fallback switch:
+- first build merged convex parts for both polygons;
+- then estimate exact workload from merged part count and merged total vertex count;
+- use the exact general solver when that merged-work estimate stays below the new cap;
+- otherwise keep the large-instance fallback.
+- Kept the previously added safety inflation and convex-region machinery unchanged.
+
+### Expected Impact
+
+- More hidden concave cases should stay on the exact path instead of being pushed into the hull fallback.
+- Visible small and medium cases should remain correct with little or no timing regression.
+- Pathological truly large cases still retain the conservative fallback.
+
+### Experiment Summary
+
+- Formal-round visible regression after the adaptive exact-range expansion:
+- `practice_1`: `10000 / 10000`, solve time `5 ms`, total score `1168`.
+- `practice_3`: `10000 / 10000`, solve time `7 ms`, total score `2420`.
+- `practice_6`: `10000 / 10000`, solve time `5 ms`, total score `2563`.
+- Synthetic local concave stress case built specifically to expose hull overestimation:
+- previous hull-fallback baseline output: `94.00002 0.00000`;
+- new adaptive exact-range build output: `-10.00002 0.00000`.
+
+### Result
+
+- The visible regression set stayed fully correct.
+- The visible timing profile moved slightly, but remained comfortably within the formal-round budget.
+- More importantly, the synthetic concave stress case confirmed the intended behavior:
+- the solver now re-enters the exact path on a case where the hull fallback was dramatically over-conservative.
+- That is the first local evidence that this round can convert directly into hidden-score gains, not only into correctness preservation.
+
+### Risks / Open Questions
+
+- The merged-work threshold is still heuristic.
+- If hidden data contains many borderline cases, the exact path may still be entered too aggressively or too conservatively.
+- The synthetic stress case is only evidence of mechanism, not evidence of average hidden-case frequency.
+
+### Next Decision
+
+- Keep this adaptive exact-range expansion in the active candidate.
+- The next formal-round tuning step, if needed, should be threshold tuning on the merged-work estimate rather than another raw-vertex heuristic.
+
+## 2026-04-10 / formal-round large-fallback shortening
+
+### Goal
+
+- Continue improving the post-`767691` candidate without destabilizing visible correctness.
+- Target the remaining obvious score leak inside the large-instance fallback path.
+
+### Observation
+
+- After the adaptive exact-range expansion, the remaining conservative path is `LargeSolver`.
+- That path still had two avoidable loss modes:
+- if the convex-hull fallback region said “possible overlap” but the original polygons were already disjoint, it still output a nonzero vector;
+- if an approximate or hull-derived direction was valid, it returned that valid vector directly instead of shrinking it back toward the true separating threshold along the same direction.
+
+### Hypothesis
+
+- Hidden data is more likely than the visible set to contain large concave cases where:
+- hull overlap is only a false positive caused by cavities;
+- or the chosen direction is basically correct, but the first valid length is still longer than necessary.
+- Fixing those two cases should improve vector quality without changing the outer fallback architecture.
+
+### Method
+
+- Added an exact overlap-oracle short-circuit before any large-fallback vector generation:
+- if the original query position is already non-overlapping, return the zero vector immediately.
+- Added one-dimensional directional refinement inside `LargeSolver`:
+- for each valid fallback direction, binary-search the shortest still-valid length along that same direction;
+- keep the previously validated longer length as a fallback guard, so numerical edge cases do not force a regression back to a much longer hull answer.
+- Kept the large-instance preprocessing structure unchanged:
+- no new exact global construction was introduced for the truly large cases.
+
+### Experiment Summary
+
+- Visible regression sweep with the new candidate:
+- `practice_1`: `1220`.
+- `practice_2`: `2564`.
+- `practice_3`: `2526`.
+- `practice_4`: `2683`.
+- `practice_5`: `2638`.
+- `practice_6`: `2552`.
+- `practice_7`: `2670`.
+- Same visible sweep on the previous committed candidate:
+- `practice_1`: `1234`.
+- `practice_2`: `2564`.
+- `practice_3`: `2497`.
+- `practice_4`: `2629`.
+- `practice_5`: `2630`.
+- `practice_6`: `2556`.
+- `practice_7`: `2685`.
+- Aggregate visible total:
+- current candidate: `16853`;
+- previous committed candidate: `16795`.
+- Direct local mechanism probe on the large-fallback path:
+- a concave cavity example that overlaps in convex hull but is already disjoint in the original polygons now returns `0.00000 0.00000` through `LargeSolver`.
+
+### Result
+
+- Visible correctness stayed at `10000 / 10000` on all seven visible sets.
+- The visible aggregate score moved upward, even though a few individual cases still show small runtime-driven fluctuations.
+- The large-fallback path is now materially less conservative in exactly the cases that are most likely to waste formal-round score:
+- false positive hull overlap;
+- and overlong first-valid directions.
+
+### Risks / Open Questions
+
+- The visible gain is still modest because the visible practice data does not strongly exercise the large-instance concave fallback.
+- The hidden-score impact still depends on how often the formal set produces hull false positives or long-but-correct fallback directions.
+
+### Next Decision
+
+- Keep the large-fallback shortening logic in the active candidate.
+- If another hidden-score push is needed later, the next likely leverage point is still better workload gating for exact mode, not more aggressive fallback sampling.
