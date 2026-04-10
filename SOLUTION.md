@@ -3110,3 +3110,67 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep this shape-aware gating in the active candidate.
 - If hidden-score feedback is positive, the next stronger version should replace raw triangle-count budgeting with a true convex-part workload estimate rather than another purely size-based threshold.
+
+## 2026-04-10 / formal-round merged-convex-part workload routing
+
+### Goal
+
+- Replace the remaining heuristic dispatch rule with a routing decision based on the actual exact-path workload.
+- Spend more of the preprocessing budget on safe exact solving when large raw vertex counts collapse into only a few merged convex parts.
+
+### Method
+
+- Restored the convex-part merge machinery from the earlier formal-round branch:
+- ear-clipping triangles are converted into convex parts;
+- adjacent parts are greedily merged only when the merged hull preserves area within a tight tolerance;
+- the exact non-convex path now builds Minkowski cells on merged convex-part pairs rather than on raw triangle pairs.
+- Replaced the routing rule again:
+- instead of using `triProduct`, `vertexProduct`, or shape proxies as the main workload estimate;
+- first build merged convex parts for both polygons;
+- then route by actual merged workload:
+- `partProduct = partsA.size() * partsB.size()`;
+- `workEstimate = sumPartVertsA * sumPartVertsB`;
+- use hull fallback only when `partProduct > 20000` or `workEstimate > 600000`.
+
+### Why This Is Better
+
+- This routing rule directly measures the size of the exact construction that will actually be built.
+- It is strictly more informative than raw triangle-count or raw vertex-count thresholds.
+- It also avoids the main weakness of the previous shape-aware gate:
+- shape features were only indirect signals;
+- merged convex parts are the real workload.
+
+### Experiment Summary
+
+- Visible regression sweep remained fully correct on `practice_1` through `practice_7`:
+- all `10000 / 10000`.
+- Visible total score with the merged-convex-part routing:
+- `16861`.
+- This is above the previous shape-aware routing candidate on the visible sweep.
+- Visible routing probe:
+- all seven visible practice files stayed on the exact path after convex-part merging;
+- representative merged workloads:
+- `practice_3`: `partsA = 1`, `partsB = 74`, `partProduct = 74`, `workEstimate = 1908`;
+- `practice_7`: `partsA = 1`, `partsB = 4`, `partProduct = 4`, `workEstimate = 357`.
+
+### Result
+
+- The current candidate no longer guesses exact-path affordability from coarse surrogates.
+- It now routes using the real merged-convex-part workload, which is the right quantity for this solver family.
+- This should be safer than the rejected oracle-shortening path and stronger than the earlier raw-threshold dispatch.
+
+### Complexity Interpretation
+
+- Convex Minkowski construction itself is still linear in convex vertex counts.
+- The exact non-convex path is still not worst-case `O(m+n)`.
+- But after convex-part merging, the practical exact workload is much closer to:
+- `O(partsA * partsB)` cell construction;
+- plus the downstream dedup / prune / boundary-building costs on that reduced cell family.
+- In practice, that can be dramatically smaller than raw triangle-pair construction when the polygons are large but structurally mergeable.
+
+### Next Decision
+
+- Keep the merged-convex-part routing in the active candidate.
+- The next worthwhile optimization, if hidden feedback is still not enough, is likely not another routing heuristic.
+- The next likely gain is reducing the post-cell construction cost:
+- especially `pruneContainedCells` and related boundary extraction work.
