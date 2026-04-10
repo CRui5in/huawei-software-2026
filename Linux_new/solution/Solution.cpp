@@ -9,7 +9,6 @@
 #include <limits>
 #include <numeric>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 using std::array;
@@ -154,6 +153,20 @@ static bool isConvexCCW(const vector<Pt>& p) {
         else if (c * s < 0) return false;
     }
     return true;
+}
+
+static int countReflexVertices(const vector<Pt>& poly) {
+    int n = (int)poly.size();
+    if (n < 3) return 0;
+    int cnt = 0;
+    for (int i = 0; i < n; ++i) {
+        if (cross(poly[(i - 1 + n) % n], poly[i], poly[(i + 1) % n]) < -sep_eps) ++cnt;
+    }
+    return cnt;
+}
+
+static inline ld polygonAreaAbs(const vector<Pt>& poly) {
+    return fast_abs(polygonArea2(poly)) * 0.5;
 }
 
 static bool pointInTriangleInclusive(const Pt& p, const Pt& a, const Pt& b, const Pt& c) {
@@ -380,159 +393,6 @@ static vector<array<Pt, 3>> triangulateEarClipping(vector<Pt> poly) {
     return tris;
 }
 
-static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
-    vector<Pt> poly = {tri[0], tri[1], tri[2]};
-    if (polygonArea2(poly) < 0) std::reverse(poly.begin(), poly.end());
-    rotateToCanonicalStart(poly);
-    return poly;
-}
-
-struct VertexKey {
-    long long x = 0;
-    long long y = 0;
-
-    bool operator==(const VertexKey& o) const { return x == o.x && y == o.y; }
-    bool operator<(const VertexKey& o) const { return x != o.x ? x < o.x : y < o.y; }
-};
-
-struct VertexKeyHash {
-    std::size_t operator()(const VertexKey& v) const noexcept {
-        std::size_t h = (std::size_t)(std::uint64_t)v.x;
-        h ^= (std::size_t)(std::uint64_t)v.y + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-        return h;
-    }
-};
-
-struct EdgeKey {
-    VertexKey a;
-    VertexKey b;
-
-    bool operator==(const EdgeKey& o) const { return a == o.a && b == o.b; }
-};
-
-struct EdgeKeyHash {
-    std::size_t operator()(const EdgeKey& e) const noexcept {
-        std::size_t h = VertexKeyHash{}(e.a);
-        h ^= VertexKeyHash{}(e.b) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-        return h;
-    }
-};
-
-static inline VertexKey buildVertexKey(const Pt& p) {
-    static constexpr ld vertexKeyStep = 1e-10;
-    return {std::llround(p.x / vertexKeyStep), std::llround(p.y / vertexKeyStep)};
-}
-
-static inline EdgeKey buildEdgeKey(const Pt& a, const Pt& b) {
-    VertexKey ka = buildVertexKey(a);
-    VertexKey kb = buildVertexKey(b);
-    if (kb < ka) std::swap(ka, kb);
-    return {ka, kb};
-}
-
-static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, ld areaA, ld areaB, vector<Pt>& merged) {
-    vector<Pt> pts;
-    pts.reserve(a.size() + b.size());
-    pts.insert(pts.end(), a.begin(), a.end());
-    pts.insert(pts.end(), b.begin(), b.end());
-
-    vector<Pt> hull = convexHull(std::move(pts));
-    if (hull.size() < 3) return false;
-
-    ld areaHull = fast_abs(polygonArea2(hull)) * 0.5;
-    ld areaSum = areaA + areaB;
-    ld areaTol = 1e-9 * std::max<ld>(1.0, areaSum);
-    if (fast_abs(areaHull - areaSum) > areaTol) return false;
-
-    rotateToCanonicalStart(hull);
-    merged = std::move(hull);
-    return true;
-}
-
-static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
-    if (isConvexCCW(poly)) return {poly};
-    auto tris = triangulateEarClipping(poly);
-    vector<vector<Pt>> parts;
-    parts.reserve(tris.size());
-    for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
-    if (parts.size() <= 1) return parts;
-
-    int n = (int)parts.size();
-    vector<ld> area(n, 0);
-    vector<char> alive(n, 1);
-    vector<vector<int>> nbrs(n);
-    for (int i = 0; i < n; ++i) area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
-
-    std::unordered_map<EdgeKey, int, EdgeKeyHash> edgeOwner;
-    edgeOwner.reserve((size_t)n * 8 + 1);
-    for (int i = 0; i < n; ++i) {
-        int m = (int)parts[i].size();
-        for (int j = 0; j < m; ++j) {
-            EdgeKey key = buildEdgeKey(parts[i][j], parts[i][(j + 1) % m]);
-            auto it = edgeOwner.find(key);
-            if (it == edgeOwner.end()) {
-                edgeOwner.emplace(key, i);
-            } else {
-                int u = it->second;
-                nbrs[i].push_back(u);
-                nbrs[u].push_back(i);
-            }
-        }
-    }
-
-    auto normalizeNbrs = [&](int id) {
-        auto& v = nbrs[id];
-        v.erase(std::remove_if(v.begin(), v.end(), [&](int x) { return x == id || !alive[x]; }), v.end());
-        std::sort(v.begin(), v.end());
-        v.erase(std::unique(v.begin(), v.end()), v.end());
-    };
-    for (int i = 0; i < n; ++i) normalizeNbrs(i);
-
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (int i = 0; i < n && !changed; ++i) {
-            if (!alive[i]) continue;
-            normalizeNbrs(i);
-            vector<int> currentNbrs = nbrs[i];
-            for (int j : currentNbrs) {
-                if (!alive[j] || i == j) continue;
-
-                vector<Pt> merged;
-                if (!tryMergeConvexParts(parts[i], parts[j], area[i], area[j], merged)) continue;
-
-                vector<int> mergedNbrs = nbrs[i];
-                mergedNbrs.insert(mergedNbrs.end(), nbrs[j].begin(), nbrs[j].end());
-
-                parts[i] = std::move(merged);
-                area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
-                alive[j] = 0;
-
-                for (int u : mergedNbrs) {
-                    if (!alive[u] || u == i || u == j) continue;
-                    auto& adj = nbrs[u];
-                    for (int& x : adj) {
-                        if (x == j) x = i;
-                    }
-                    normalizeNbrs(u);
-                }
-
-                nbrs[i] = std::move(mergedNbrs);
-                normalizeNbrs(i);
-                changed = true;
-                break;
-            }
-        }
-    }
-
-    vector<vector<Pt>> mergedParts;
-    mergedParts.reserve(parts.size());
-    for (int i = 0; i < n; ++i) {
-        if (alive[i]) mergedParts.push_back(std::move(parts[i]));
-    }
-    return mergedParts;
-}
-
 struct HalfPlane { Pt n; ld rhs; };
 
 struct PolyCell {
@@ -587,29 +447,6 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
             buildHalfPlanes(res);
         } else {
             res.p.clear();
-        }
-    }
-    return res;
-}
-
-static PolyCell convexPairMinkowskiCell(const vector<Pt>& pa, const vector<Pt>& pb) {
-    vector<Pt> pts;
-    pts.reserve(pa.size() * pb.size());
-    for (const auto& a : pa) {
-        for (const auto& b : pb) pts.push_back(a - b);
-    }
-
-    vector<Pt> hull = convexHull(std::move(pts));
-    PolyCell res;
-    if (hull.size() >= 3) {
-        ld a2 = polygonArea2(hull);
-        if (fast_abs(a2) > sep_eps) {
-            if (a2 < 0) std::reverse(hull.begin(), hull.end());
-            rotateToCanonicalStart(hull);
-            res.box = boxOf(hull);
-            res.area = fast_abs(a2) * 0.5;
-            res.p = std::move(hull);
-            buildHalfPlanes(res);
         }
     }
     return res;
@@ -1419,12 +1256,15 @@ struct GeneralSolver {
         return bestp - q;
     }
 
-    void buildFromParts(const vector<vector<Pt>>& partsA, const vector<vector<Pt>>& partsB) {
+    void build(const vector<Pt>& A, const vector<Pt>& B) {
+        auto trisA = triangulateEarClipping(A);
+        auto trisB = triangulateEarClipping(B);
+
         vector<PolyCell> raw;
-        raw.reserve(partsA.size() * partsB.size());
-        for (const auto& pa : partsA) {
-            for (const auto& pb : partsB) {
-                PolyCell cell = convexPairMinkowskiCell(pa, pb);
+        raw.reserve(trisA.size() * trisB.size());
+        for (const auto& ta : trisA) {
+            for (const auto& tb : trisB) {
+                PolyCell cell = triMinkowskiCell(ta, tb);
                 if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
             }
         }
@@ -1447,10 +1287,6 @@ struct GeneralSolver {
         buildBucketStates();
         buildSegBVHIndex();
         buildBucketSeeds();
-    }
-
-    void build(const vector<Pt>& A, const vector<Pt>& B) {
-        buildFromParts(buildConvexParts(A), buildConvexParts(B));
     }
 
     Pt solve(const Pt& q) const {
@@ -1673,10 +1509,8 @@ public:
 };
 
 struct Solver {
-    struct BuildPlan {
+    struct ApproxPlan {
         bool useHull = false;
-        vector<vector<Pt>> partsA;
-        vector<vector<Pt>> partsB;
         vector<Pt> hullA;
         vector<Pt> hullB;
     };
@@ -1688,23 +1522,56 @@ struct Solver {
     GeneralSolver general;
     mutable FastCache queryCache;
 
-    static BuildPlan chooseBuildPlan(const vector<Pt>& A, const vector<Pt>& B) {
-        BuildPlan plan;
-        plan.partsA = buildConvexParts(A);
-        plan.partsB = buildConvexParts(B);
+    static ApproxPlan chooseApproxPlan(const vector<Pt>& A, const vector<Pt>& B) {
+        ApproxPlan plan;
+        long long nA = (long long)A.size();
+        long long nB = (long long)B.size();
+        long long triA = std::max<long long>(1, nA - 2);
+        long long triB = std::max<long long>(1, nB - 2);
+        long long triProduct = triA * triB;
+        long long vertexProduct = nA * nB;
 
-        long long partProduct = (long long)plan.partsA.size() * (long long)plan.partsB.size();
-        long long totalVertA = 0, totalVertB = 0;
-        for (const auto& p : plan.partsA) totalVertA += (long long)p.size();
-        for (const auto& p : plan.partsB) totalVertB += (long long)p.size();
-        long long workEstimate = totalVertA * totalVertB;
+        if (triProduct <= 9000 && vertexProduct <= 12000) return plan;
 
-        plan.useHull = (partProduct > 20000 || workEstimate > 600000);
-        if (plan.useHull) {
+        int reflexA = countReflexVertices(A);
+        int reflexB = countReflexVertices(B);
+        long long reflexProduct = (long long)std::max(1, reflexA) * (long long)std::max(1, reflexB);
+
+        // Hard cap: beyond this range, keep the conservative hull fallback.
+        if (triProduct > 22000 || vertexProduct > 28000 || reflexProduct > 2500) {
+            plan.useHull = true;
             plan.hullA = convexHull(A);
             plan.hullB = convexHull(B);
-            plan.partsA.clear();
-            plan.partsB.clear();
+            return plan;
+        }
+
+        plan.hullA = convexHull(A);
+        plan.hullB = convexHull(B);
+
+        long long hullProduct = (long long)plan.hullA.size() * (long long)plan.hullB.size();
+        ld areaA = polygonAreaAbs(A);
+        ld areaB = polygonAreaAbs(B);
+        ld areaHullA = polygonAreaAbs(plan.hullA);
+        ld areaHullB = polygonAreaAbs(plan.hullB);
+        ld fillA = areaHullA <= sep_eps ? 1.0 : areaA / areaHullA;
+        ld fillB = areaHullB <= sep_eps ? 1.0 : areaB / areaHullB;
+        ld fillMin = std::min(fillA, fillB);
+        ld fillProduct = fillA * fillB;
+
+        // Escape hatch: allow the exact path a bit above the old size threshold
+        // only when the hull approximation is likely to be loose but workload is
+        // still moderate.
+        bool exactEscape =
+            triProduct <= 17000 &&
+            vertexProduct <= 21000 &&
+            reflexProduct <= 900 &&
+            hullProduct <= 5000 &&
+            (fillMin <= 0.72 || fillProduct <= 0.60);
+
+        plan.useHull = !exactEscape;
+        if (!plan.useHull) {
+            plan.hullA.clear();
+            plan.hullB.clear();
         }
         return plan;
     }
@@ -1722,14 +1589,14 @@ struct Solver {
             return;
         }
 
-        BuildPlan buildPlan = chooseBuildPlan(A, B);
-        if (buildPlan.useHull) {
+        ApproxPlan approxPlan = chooseApproxPlan(A, B);
+        if (approxPlan.useHull) {
             hullMode = true;
-            hull.build(std::move(buildPlan.hullA), std::move(buildPlan.hullB), 2e-5);
+            hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 2e-5);
             return;
         }
 
-        general.buildFromParts(buildPlan.partsA, buildPlan.partsB);
+        general.build(A, B);
     }
 
     void initCache(int queriesCount) {
