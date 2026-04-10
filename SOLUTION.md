@@ -3048,3 +3048,65 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep the branch on the pre-regression stable candidate.
 - Future improvement attempts should avoid using a lightweight overlap oracle as the final correctness certificate for large non-convex cases.
+
+## 2026-04-10 / formal-round shape-aware hull gating
+
+### Goal
+
+- Improve the coarse large-instance routing rule without changing the actual exact solver or the hull fallback solver.
+- Replace the old raw-size gate:
+- `triProduct > 9000 || vertexProduct > 12000`
+- with a rule that can distinguish “slightly above threshold but hull is a poor approximation” from “slightly above threshold and hull is already tight”.
+
+### Observation
+
+- The old gate only used raw polygon sizes.
+- That is too coarse because two polygon pairs with the same `triProduct` can behave very differently:
+- one pair may have deep concavities, where hull fallback is very lossy;
+- another pair may be almost convex, where hull fallback is cheap and score-friendly.
+
+### Method
+
+- Kept the old exact path and the old hull fallback path unchanged.
+- Added cheap shape features to the routing stage:
+- reflex vertex count for both polygons;
+- convex-hull area fill ratio `area(poly) / area(hull)`;
+- hull vertex product.
+- The new rule is:
+- still keep a hard exact region below the old small-instance cap;
+- still keep a hard hull region above a conservative larger cap;
+- only in the middle band, allow an exact-path escape hatch when:
+- raw size is only moderately above the old threshold;
+- reflex complexity is still moderate;
+- and the hull fill ratio shows that the hull approximation is loose enough that the fallback is likely to waste score.
+
+### Experiment Summary
+
+- Visible regression sweep stayed fully correct on `practice_1` through `practice_7`:
+- all `10000 / 10000`.
+- Local shape-routing probe with two synthetic pairs at the same `triProduct = 12100`:
+- deep-notch pair:
+- `fillA = 0.55`, `fillB = 0.534321`;
+- routed to the exact path.
+- shallow-notch pair:
+- `fillC = 0.97`, `fillD = 0.976296`;
+- routed to the hull fallback.
+
+### Result
+
+- The routing rule is now materially less coarse than the original `triProduct` / `vertexProduct` threshold.
+- The new gate does not claim to make arbitrary non-convex Minkowski construction linear.
+- Instead, it improves where the existing exact budget is spent:
+- not purely by size;
+- but by size combined with concavity and hull looseness.
+
+### Complexity Interpretation
+
+- Convex Minkowski construction itself remains linear in convex vertex counts.
+- The non-convex exact path is still the same triangle-pair-based construction, so its worst-case asymptotic behavior is unchanged.
+- This update only changes the dispatch rule, not the exact solver asymptotics.
+
+### Next Decision
+
+- Keep this shape-aware gating in the active candidate.
+- If hidden-score feedback is positive, the next stronger version should replace raw triangle-count budgeting with a true convex-part workload estimate rather than another purely size-based threshold.

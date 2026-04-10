@@ -155,6 +155,20 @@ static bool isConvexCCW(const vector<Pt>& p) {
     return true;
 }
 
+static int countReflexVertices(const vector<Pt>& poly) {
+    int n = (int)poly.size();
+    if (n < 3) return 0;
+    int cnt = 0;
+    for (int i = 0; i < n; ++i) {
+        if (cross(poly[(i - 1 + n) % n], poly[i], poly[(i + 1) % n]) < -sep_eps) ++cnt;
+    }
+    return cnt;
+}
+
+static inline ld polygonAreaAbs(const vector<Pt>& poly) {
+    return fast_abs(polygonArea2(poly)) * 0.5;
+}
+
 static bool pointInTriangleInclusive(const Pt& p, const Pt& a, const Pt& b, const Pt& c) {
     ld c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p);
     bool nonneg = (c1 >= -bound_eps && c2 >= -bound_eps && c3 >= -bound_eps);
@@ -1495,6 +1509,12 @@ public:
 };
 
 struct Solver {
+    struct ApproxPlan {
+        bool useHull = false;
+        vector<Pt> hullA;
+        vector<Pt> hullB;
+    };
+
     bool convexMode = false;
     bool hullMode = false;
     ConvexRegionSolver convex;
@@ -1502,14 +1522,58 @@ struct Solver {
     GeneralSolver general;
     mutable FastCache queryCache;
 
-    static bool shouldUseApprox(const vector<Pt>& A, const vector<Pt>& B) {
+    static ApproxPlan chooseApproxPlan(const vector<Pt>& A, const vector<Pt>& B) {
+        ApproxPlan plan;
         long long nA = (long long)A.size();
         long long nB = (long long)B.size();
         long long triA = std::max<long long>(1, nA - 2);
         long long triB = std::max<long long>(1, nB - 2);
         long long triProduct = triA * triB;
         long long vertexProduct = nA * nB;
-        return triProduct > 9000 || vertexProduct > 12000;
+
+        if (triProduct <= 9000 && vertexProduct <= 12000) return plan;
+
+        int reflexA = countReflexVertices(A);
+        int reflexB = countReflexVertices(B);
+        long long reflexProduct = (long long)std::max(1, reflexA) * (long long)std::max(1, reflexB);
+
+        // Hard cap: beyond this range, keep the conservative hull fallback.
+        if (triProduct > 22000 || vertexProduct > 28000 || reflexProduct > 2500) {
+            plan.useHull = true;
+            plan.hullA = convexHull(A);
+            plan.hullB = convexHull(B);
+            return plan;
+        }
+
+        plan.hullA = convexHull(A);
+        plan.hullB = convexHull(B);
+
+        long long hullProduct = (long long)plan.hullA.size() * (long long)plan.hullB.size();
+        ld areaA = polygonAreaAbs(A);
+        ld areaB = polygonAreaAbs(B);
+        ld areaHullA = polygonAreaAbs(plan.hullA);
+        ld areaHullB = polygonAreaAbs(plan.hullB);
+        ld fillA = areaHullA <= sep_eps ? 1.0 : areaA / areaHullA;
+        ld fillB = areaHullB <= sep_eps ? 1.0 : areaB / areaHullB;
+        ld fillMin = std::min(fillA, fillB);
+        ld fillProduct = fillA * fillB;
+
+        // Escape hatch: allow the exact path a bit above the old size threshold
+        // only when the hull approximation is likely to be loose but workload is
+        // still moderate.
+        bool exactEscape =
+            triProduct <= 17000 &&
+            vertexProduct <= 21000 &&
+            reflexProduct <= 900 &&
+            hullProduct <= 5000 &&
+            (fillMin <= 0.72 || fillProduct <= 0.60);
+
+        plan.useHull = !exactEscape;
+        if (!plan.useHull) {
+            plan.hullA.clear();
+            plan.hullB.clear();
+        }
+        return plan;
     }
 
     void build(vector<Pt> A, vector<Pt> B) {
@@ -1525,9 +1589,10 @@ struct Solver {
             return;
         }
 
-        if (shouldUseApprox(A, B)) {
+        ApproxPlan approxPlan = chooseApproxPlan(A, B);
+        if (approxPlan.useHull) {
             hullMode = true;
-            hull.build(convexHull(A), convexHull(B), 2e-5);
+            hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 2e-5);
             return;
         }
 
