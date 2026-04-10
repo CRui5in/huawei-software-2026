@@ -1590,13 +1590,10 @@ struct Solver {
         ApproxPlan plan;
         long long nA = (long long)A.size();
         long long nB = (long long)B.size();
-        bool convexA = isConvexCCW(A);
-        bool convexB = isConvexCCW(B);
-        long long triA = convexA ? 1 : std::max<long long>(1, nA - 2);
-        long long triB = convexB ? 1 : std::max<long long>(1, nB - 2);
+        long long triA = std::max<long long>(1, nA - 2);
+        long long triB = std::max<long long>(1, nB - 2);
         long long triProduct = triA * triB;
-        long long vertexProduct = convexA && !convexB ? nA * triB :
-                                  (!convexA && convexB ? nB * triA : nA * nB);
+        long long vertexProduct = nA * nB;
 
         if (triProduct <= 9000 && vertexProduct <= 12000) return plan;
 

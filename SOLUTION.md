@@ -3204,3 +3204,60 @@ If exact metrics are available, record them in plain language, for example:
 - only exact decomposition improvements;
 - no lightweight correctness oracle;
 - no aggressive convex-part merging.
+
+## 2026-04-10 / formal-round one-side-convex hybrid rollback
+
+### Hidden Feedback
+
+- The full one-side-convex expansion bundle dropped the hidden score from `787849` on `28fd087` to `770029`.
+- This regression is much smaller than the earlier broad hidden failures, so it does not look like a global correctness collapse.
+
+### Diagnosis
+
+- The bundle contained two distinct changes:
+- one-side-convex exact cell construction;
+- one-side-convex routing expansion inside `chooseApproxPlan`.
+- Those changes needed to be separated before drawing any conclusion.
+
+### Method
+
+- Keep the exact one-side-convex build rule:
+- if exactly one polygon is convex, keep that polygon intact in the exact Minkowski construction and triangulate only the non-convex side.
+- Roll back the routing proxy to the `28fd087` semantics:
+- do not use effective triangle count `1` in the dispatch estimate;
+- do not reduce the vertex-work proxy for mixed convex/non-convex pairs.
+- Preserve all other solver logic.
+
+### Experiment Summary
+
+- Visible formal-round regressions `practice_1` through `practice_7` stayed fully correct:
+- all `10000 / 10000`.
+- On those seven visible files, the hybrid candidate and `787849.cpp` produced exactly the same `10000` query-answer vectors.
+- The only file differences were the final local score line written by the local runner output path.
+- Local one-convex exact-build probe on `practice_3`:
+- `787849.cpp`: preprocessing about `137 ms`, solving about `6 ms`;
+- hybrid candidate: preprocessing about `13 ms`, solving about `6 ms`.
+- Local large one-convex stress probe on `tmp_stress_256.in`:
+- `787849.cpp`: preprocessing about `0 ms`, solving about `5 ms`;
+- hybrid candidate: preprocessing about `0 ms`, solving about `5 ms`.
+- The raw outputs on that stress probe also matched query-for-query, with only the final local score line differing.
+
+### Interpretation
+
+- The hidden regression of the full bundle is most plausibly explained by the expanded exact-admission rule rather than by the exact one-side-convex construction itself.
+- The hybrid version keeps the clearly beneficial exact-build speedup on mixed cases that were already exact under `28fd087`.
+- At the same time, it restores the conservative routing behavior on larger one-convex cases that were newly switched from hull fallback into the exact path.
+
+### Result
+
+- Promote the hybrid version as the new active candidate:
+- keep one-side-convex exact decomposition;
+- restore the `28fd087` routing estimate.
+- Treat the convex-aware routing expansion itself as rejected until hidden evidence shows otherwise.
+
+### Next Decision
+
+- If another round is needed after the hybrid submission, target the exact-path implementation cost without broadening its admission region.
+- In particular, prefer optimizations that preserve the same routing decisions while reducing:
+- mixed-case preprocessing cost;
+- or per-query exact boundary search overhead.
