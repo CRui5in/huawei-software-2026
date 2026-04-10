@@ -3479,3 +3479,53 @@ If exact metrics are available, record them in plain language, for example:
 - Treat the current `Solution.cpp` as the new anchor version.
 - Commit and push this exact line first.
 - Continue the next experiment cycle from this anchor, with fast input and carefully isolated parameter combinations as the preferred low-risk directions.
+
+## 2026-04-10 / formal-round fast-input follow-up on top of 821918
+
+### Goal
+
+- Reduce query-side overhead further without changing the geometry path or the promoted 821918 answer behavior.
+
+### Current Understanding
+
+- After the 821918 anchor was pushed, the remaining low-risk hotspot was still input and answer formatting overhead in `main`.
+- A naive buffered `fread` scanner is unsafe for the interactive protocol because it can block while the interactor is waiting for the player's preprocessing `OK`.
+
+### Method
+
+- Replaced `cin >>` parsing in `main` with a `FastInput` scanner driven by `getchar_unlocked`, keeping the same token sequence and protocol semantics.
+- Kept the existing batched string output and zero-vector fast path.
+- Rejected the first `fread`-buffered scanner attempt after it deadlocked in interactive validation.
+- Switched the decimal parser to an exact integer-part plus fractional-part reconstruction so visible answers stay aligned with the 821918 anchor.
+
+### Experiment Summary
+
+- Visible Linux_new runner validation was rerun on:
+- `practice_1`
+- `practice_3`
+- `practice_7`
+- All three completed successfully after the `getchar_unlocked` rewrite.
+- Compared against the previously saved `practice_*.anchor821918.out` files, the answer lines stayed identical; only the runner's final score/timing line changed.
+- Observed solve-time line changes were:
+- `practice_1`: `4 ms -> 2 ms`
+- `practice_3`: `5 ms -> 3 ms`
+- `practice_7`: `5 ms -> 2 ms`
+- Preprocessing stayed in the same range:
+- `practice_1`: `0 ms -> 0 ms`
+- `practice_3`: `126 ms -> 123 ms`
+- `practice_7`: `9 ms -> 10 ms`
+
+### Result
+
+- Fast input remains a viable follow-up direction on top of 821918.
+- The current implementation appears to preserve visible answers while reducing query-side time on the checked sets.
+
+### Risks / Open Questions
+
+- This is still only local evidence; online formal-round scoring has not yet confirmed whether the measured query-time reduction survives hidden data.
+- The earlier `fread` attempt showed that interactive I/O changes can fail in non-obvious ways, so any further scanner rewrite should keep the protocol risk explicit.
+
+### Next Decision
+
+- Keep the `getchar_unlocked`-based input path as the next candidate above the 821918 anchor.
+- Commit it separately so the anchor remains easy to recover if online feedback disagrees.

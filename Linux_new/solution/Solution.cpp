@@ -22,6 +22,10 @@ using std::vector;
 
 using ld = double;
 
+#if defined(_WIN32) && !defined(getchar_unlocked)
+#define getchar_unlocked getchar
+#endif
+
 static constexpr ld dedup_eps = 1e-12;
 static constexpr ld sep_eps = 1e-10;
 static constexpr ld bound_eps = 5e-10;
@@ -150,6 +154,98 @@ static inline void appendFixed5(string& out, ld v) {
         div /= 10;
     }
 }
+
+struct FastInput {
+    inline int nextChar() {
+        return getchar_unlocked();
+    }
+
+    inline bool skipSpaces(int& c) {
+        do {
+            c = nextChar();
+            if (c == EOF) return false;
+        } while (c <= ' ');
+        return true;
+    }
+
+    bool readInt(int& out) {
+        int c;
+        if (!skipSpaces(c)) return false;
+        int sign = 1;
+        if (c == '-' || c == '+') {
+            sign = (c == '-') ? -1 : 1;
+            c = nextChar();
+        }
+
+        long long v = 0;
+        while (c >= '0' && c <= '9') {
+            v = v * 10 + (c - '0');
+            c = nextChar();
+        }
+        out = (int)(sign * v);
+        return true;
+    }
+
+    bool readDouble(ld& out) {
+        int c;
+        if (!skipSpaces(c)) return false;
+        int sign = 1;
+        if (c == '-' || c == '+') {
+            sign = (c == '-') ? -1 : 1;
+            c = nextChar();
+        }
+
+        unsigned long long intPart = 0;
+        while (c >= '0' && c <= '9') {
+            intPart = intPart * 10 + (c - '0');
+            c = nextChar();
+        }
+
+        ld val = (ld)intPart;
+        if (c == '.') {
+            unsigned long long fracPart = 0;
+            unsigned long long fracScale = 1;
+            while (true) {
+                c = nextChar();
+                if (c < '0' || c > '9') break;
+                if (fracScale <= (std::numeric_limits<unsigned long long>::max() / 10ULL)) {
+                    fracPart = fracPart * 10ULL + (unsigned long long)(c - '0');
+                    fracScale *= 10ULL;
+                }
+            }
+            if (fracScale > 1) val += (ld)fracPart / (ld)fracScale;
+        }
+
+        if (c == 'e' || c == 'E') {
+            int expSign = 1;
+            int expVal = 0;
+            c = nextChar();
+            if (c == '-' || c == '+') {
+                expSign = (c == '-') ? -1 : 1;
+                c = nextChar();
+            }
+            while (c >= '0' && c <= '9') {
+                expVal = expVal * 10 + (c - '0');
+                c = nextChar();
+            }
+            val *= std::pow((ld)10, (ld)(expSign * expVal));
+        }
+
+        out = sign < 0 ? -val : val;
+        return true;
+    }
+
+    bool readToken(string& out) {
+        int c;
+        if (!skipSpaces(c)) return false;
+        out.clear();
+        while (c > ' ') {
+            out.push_back((char)c);
+            c = nextChar();
+        }
+        return true;
+    }
+};
 
 struct Pt {
     ld x = 0, y = 0;
@@ -1753,18 +1849,20 @@ struct Solver {
 };
 
 int main() {
-    std::ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
+    FastInput in;
     int n1 = 0, n2 = 0;
-    if (!(cin >> n1 >> n2)) return 0;
+    if (!in.readInt(n1) || !in.readInt(n2)) return 0;
 
     vector<Pt> A(n1), B(n2);
-    for (int i = 0; i < n1; ++i) cin >> A[i].x >> A[i].y;
-    for (int i = 0; i < n2; ++i) cin >> B[i].x >> B[i].y;
+    for (int i = 0; i < n1; ++i) {
+        if (!in.readDouble(A[i].x) || !in.readDouble(A[i].y)) return 0;
+    }
+    for (int i = 0; i < n2; ++i) {
+        if (!in.readDouble(B[i].x) || !in.readDouble(B[i].y)) return 0;
+    }
 
     string tok;
-    if (!(cin >> tok)) return 0;
+    if (!in.readToken(tok)) return 0;
 
     bool interactive = false;
     int m = 0;
@@ -1773,8 +1871,9 @@ int main() {
     if (tok == "OK") {
         interactive = true;
         solver.build(A, B);
-        cout << "OK\n"; cout.flush();
-        if (!(cin >> m)) return 0;
+        std::fputs("OK\n", stdout);
+        std::fflush(stdout);
+        if (!in.readInt(m)) return 0;
     } else {
         try { m = std::stoi(tok); } catch (...) { return 0; }
         solver.build(A, B);
@@ -1789,7 +1888,7 @@ int main() {
     out.push_back('\n');
     for (int i = 0; i < m; ++i) {
         Pt q;
-        if (!(cin >> q.x >> q.y)) return 0;
+        if (!in.readDouble(q.x) || !in.readDouble(q.y)) return 0;
         Pt ans = solver.solve(q);
 
         if (ans.x == 0.0 && ans.y == 0.0) {
@@ -1804,11 +1903,11 @@ int main() {
 
     if (interactive) {
         string ok2;
-        if (!(cin >> ok2) || ok2 != "OK") return 0;
+        if (!in.readToken(ok2) || ok2 != "OK") return 0;
     }
     out += "OK\n";
 
-    cout.write(out.data(), (std::streamsize)out.size());
-    if (interactive) cout.flush();
+    std::fwrite(out.data(), 1, out.size(), stdout);
+    if (interactive) std::fflush(stdout);
     return 0;
 }
