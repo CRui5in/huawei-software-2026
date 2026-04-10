@@ -122,219 +122,20 @@ If exact metrics are available, record them in plain language, for example:
 - Prefer one strong paragraph over several vague paragraphs.
 - Keep the notebook cumulative, but prune noise when needed.
 
-## 2026-04-10 / formal-v0.1
+## 2026-04-10 / formal-round local-eval correction
 
-### Goal
+### Status
 
-- Start the formal-round migration from `Linux_new/solution/344620_old.cpp`.
-- Find the smallest low-risk change that improves formal-round correctness before attempting any deeper geometry rewrite.
+- The previous `formal-v0.1` to `formal-v0.3` notebook entries were removed.
+- Reason: those entries relied on a local workflow that used `Linux/data/practice_*.out` while discussing formal-round validation.
+- Those files are not official formal-round reference answers, so any conclusion that treated that workflow as a formal-round score proxy was invalid.
 
-### Current Understanding
+### Current Rule
 
-- The formal-round checker judges correctness by overlap area, so missing even a small number of samples now damages the score much more than in the practice round.
-- The visible `Linux/data/practice_*.out` files are local historical outputs, not official formal-round reference answers. They can still be used as a fixed comparison baseline for the checker, but not as proof that a vector is correct.
-- Running the formal-round `Checker` on the archived `344620_old` outputs showed that visible practice sets already contain correctness misses under the new judge:
-- `practice_1`: `9993 / 10000`
-- `practice_4`: `9966 / 10000`
-- `practice_6`: `9975 / 10000`
-- `practice_2`, `practice_3`, `practice_5`, and `practice_7` remained at `10000 / 10000`.
-
-### Hypothesis
-
-- The archived solver direction is often already correct, but some returned vectors are slightly too short for the formal-round area threshold after numerical effects and output rounding.
-- If that is true, adding a very small outward safety margin to nonzero answers should recover correctness with far less risk than rewriting the non-convex geometry pipeline immediately.
-
-### Method
-
-- Kept the archived solver outputs as the base observation.
-- Performed black-box perturbation experiments on the emitted vectors instead of changing geometry first:
-- extend each nonzero vector slightly along its own direction by a fixed absolute amount;
-- compare checker `#correct` counts under the same baseline answer file;
-- test several bias sizes to find the smallest value that repairs the visible misses.
-- Also checked that a repaired bias on an already-correct visible set did not reduce correctness.
-- After moving from offline files to the formal-round runner, observed that the local `.player.out` path still materializes answers at 5 decimal places.
-- Based on that observation, switched the final implementation choice from a pure directional `5e-6` length bias to a 5-decimal-safe component-wise outward bias of `1e-5` on each nonzero output component.
-
-### Expected Impact
-
-- Recover visible-set correctness losses caused by under-translation or output quantization.
-- Preserve the old solver's structure and runtime profile while gathering evidence about whether the formal-round problem is mainly numerical or algorithmic.
-
-### Experiment Summary
-
-- On `practice_1`, extending every nonzero vector by `1e-5` along its own direction raised correctness from `9993` to `10000`.
-- On `practice_4`, extending by `2e-6` was still insufficient (`9993`), while `5e-6` and `1e-5` both reached `10000`.
-- On `practice_6`, extending by `2e-6` was still insufficient (`9994`), while `5e-6` and `1e-5` both reached `10000`.
-- On already-correct `practice_2`, extending by `1e-5` preserved `10000 / 10000`.
-- When this was first moved into `Linux_new/solution/Solution.cpp`, a directional `5e-6` bias plus higher printed precision did not reproduce locally, because the runner-side output path still collapsed answers back to 5 decimal places.
-- Repeating the black-box test with a component-wise `1e-5` outward nudge repaired `practice_4` and `practice_6` as well, while preserving `practice_2`.
-- The final `Linux_new/solution/Solution.cpp` implementation was then rerun end to end on all visible practice sets under the formal-round runner and checker.
-- `practice_1` through `practice_7` all reached `10000 / 10000`.
-
-### Result
-
-- The first formal-round evidence strongly favors a correctness-margin fix before any large algorithm rewrite.
-- The final low-risk fix is not a geometry rewrite; it is an output-layer safety margin applied in `Linux_new/solution/Solution.cpp`.
-- The chosen implementation is a component-wise outward bias of `1e-5` on each nonzero answer component before formatting.
-- This is consistent with the view that the archived solver is often geometrically close enough, but too aggressive about returning boundary-tight answers for the stricter area-based checker.
-- Visible formal-round validation now shows a clean `7 / 7` practice sweep at `10000 / 10000`.
-
-### Risks / Open Questions
-
-- Visible practice sets are still only partial evidence; hidden data may contain failures caused by wrong direction or wrong union geometry, not only by insufficient length.
-- A global outward bias slightly increases every nonzero answer length, so it should stay as small as possible.
-- The local toolchain appears to quantize the persisted answer file to 5 decimal places, so future black-box experiments should assume that sub-`1e-5` component changes may disappear in the visible checker workflow.
-
-### Next Decision
-
-- Keep this fix as the first formal-round baseline commit in `Linux_new/solution/Solution.cpp`.
-- Use future checker-driven experiments to determine whether remaining hidden risk comes from output conservatism or from deeper non-convex boundary modeling errors.
-- Only start heavier geometry changes after this corrected baseline has been submitted and compared.
-
-## 2026-04-10 / formal-v0.2
-
-### Goal
-
-- Move the formal-round general solver away from the old “nearest boundary point is trusted immediately” rule.
-- Add a certified-exit path so candidate answers are checked against the current union model before they are returned.
-
-### Current Understanding
-
-- The archived general path still computes one nearest boundary vector and returns it directly.
-- Under formal-round scoring, this is dangerous even when the nearest boundary geometry is mostly right, because:
-- the nearest segment can be numerically wrong near ambiguous cells;
-- or the shortest candidate can still land on an unstable touching state rather than a safely separated state.
-- The output safety margin added in `formal-v0.1` fixed visible misses, but it did not change the query-side trust model.
-
-### Hypothesis
-
-- A low-risk formal-round improvement is to keep the current boundary representation, but stop trusting the first nearest candidate blindly.
-- If the first candidate is certified outside the union quickly, the extra cost should stay small.
-- If it is not, then falling back to several nearest boundary segments should recover cases where the first segment is not the right exit witness.
-
-### Method
-
-- Made `pruneContainedCells` more conservative:
-- exact-equivalent cells are still removed;
-- otherwise, a smaller cell is pruned only when there is both a real area gap and a strict interior sample inside the larger cell.
-- Added query-side certification in `GeneralSolver`:
-- first test the primary nearest-boundary answer with a sequence of tiny directional outward pushes;
-- if that does not certify, collect several nearest boundary segments using a bounded best-first BVH search;
-- test those candidates one by one with the same certification path;
-- if needed, also try a short segment-normal push using the inferred outside side of the segment.
-
-### Expected Impact
-
-- Increase robustness on hidden cases where the nearest boundary point is slightly wrong or numerically fragile.
-- Keep asymptotic query complexity close to the current structure by using the expensive fallback only when the first candidate is suspicious.
-
-### Experiment Summary
-
-- Formal-round runner and checker were rerun on all visible practice sets after the certified-exit change.
-- Correctness:
-- `practice_1` through `practice_7` all remained at `10000 / 10000`.
-- Visible solving times from the interactor logs were:
-- `practice_1`: `3 ms`
-- `practice_2`: `2 ms`
-- `practice_3`: `5 ms`
-- `practice_4`: `2 ms`
-- `practice_5`: `2 ms`
-- `practice_6`: `3 ms`
-- `practice_7`: `3 ms`
-- Visible preprocessing times from the interactor logs were:
-- `practice_1`: `0 ms`
-- `practice_2`: `0 ms`
-- `practice_3`: `14 ms`
-- `practice_4`: `0 ms`
-- `practice_5`: `0 ms`
-- `practice_6`: `0 ms`
-- `practice_7`: `1 ms`
-
-### Result
-
-- This round did not improve visible correctness beyond the already repaired `formal-v0.1` baseline, but it preserved perfect visible correctness while making the general solver much less trusting of a single boundary candidate.
-- The visible cost was an increase in query time, especially on `practice_3`, where solving time moved into the `5 ms` range.
-- That slowdown is acceptable for now because the formal-round target has already shifted strongly toward hidden-case correctness.
-
-### Risks / Open Questions
-
-- The visible set does not prove that the fallback path is actually firing on the hidden cases that matter.
-- Conservative cell pruning may keep too many cells on large hidden polygon pairs, increasing preprocessing cost.
-- If hidden failures are mainly due to wrong boundary topology rather than wrong candidate selection, this round will not be sufficient by itself.
-
-### Next Decision
-
-- Keep the certified-exit logic, because it directly matches the formal-round objective.
-- Next, reduce part-count explosion so the more conservative geometry model does not create unacceptable preprocessing growth.
-
-## 2026-04-10 / formal-v0.3
-
-### Goal
-
-- Reduce the non-convex decomposition fragmentation before Minkowski cell construction.
-- Keep the merge rule conservative enough that convexity is only changed when the merged polygon is strongly validated.
-
-### Current Understanding
-
-- The current formal-round code still starts from ear-clipped triangles, which is safe but can create too many convex parts.
-- Since the general preprocessing builds one convex-pair Minkowski cell for every pair of convex parts, any reduction in part count directly reduces the later `partsA * partsB` workload.
-- The visible practice set is too small to expose the real worst-case benefit, but it can still detect correctness regressions and obvious time explosions.
-
-### Hypothesis
-
-- A conservative adjacency-based convex merge should be safe enough if it only merges two neighboring convex parts when the convex hull of all their vertices preserves total area within a tight tolerance.
-- Even if the visible time improvement is small, this should still be a better formal-round direction than leaving the solver locked to pure triangles.
-
-### Method
-
-- Added an adjacency graph over the initial triangle parts using shared edges.
-- Repeatedly attempted merges only between adjacent active parts.
-- Accepted a merge only when the convex hull of the combined vertices matched the sum of part areas within a tight tolerance, then updated the adjacency graph conservatively.
-
-### Expected Impact
-
-- Lower convex-part counts on merge-friendly non-convex polygons.
-- Reduce downstream Minkowski cell count without changing the high-level query framework.
-
-### Experiment Summary
-
-- Formal-round runner and checker were rerun on all visible practice sets after conservative convex merging was added.
-- Correctness:
-- `practice_1` through `practice_7` all remained at `10000 / 10000`.
-- Visible solving times from the interactor logs were:
-- `practice_1`: `2 ms`
-- `practice_2`: `2 ms`
-- `practice_3`: `4 ms`
-- `practice_4`: `2 ms`
-- `practice_5`: `3 ms`
-- `practice_6`: `3 ms`
-- `practice_7`: `2 ms`
-- Visible preprocessing times from the interactor logs were:
-- `practice_1`: `0 ms`
-- `practice_2`: `0 ms`
-- `practice_3`: `15 ms`
-- `practice_4`: `0 ms`
-- `practice_5`: `0 ms`
-- `practice_6`: `0 ms`
-- `practice_7`: `1 ms`
-
-### Result
-
-- Visible correctness stayed perfect.
-- Relative to `formal-v0.2`, visible query time improved slightly on several files, most clearly on `practice_3` (`5 ms` to `4 ms`) and `practice_7` (`3 ms` to `2 ms`).
-- Visible preprocessing did not improve on the small public set; `practice_3` remained around `15 ms`.
-- The main reason to keep this change is still hidden-case scaling rather than visible-set speed.
-
-### Risks / Open Questions
-
-- The conservative merge rule may still be too weak to collapse enough parts on truly hard hidden polygons.
-- If merge order matters strongly, a greedy first-fit pass may leave substantial optimization on the table.
-- Hidden formal-round behavior still depends heavily on the correctness of the boundary extraction layer after cell construction.
-
-### Next Decision
-
-- Keep the conservative merge as the new baseline.
-- The next large formal-round target should be the boundary construction layer itself, because that is now the most likely remaining source of hidden correctness loss.
+- Local formal-round notebook entries should only record:
+- overlap-area correctness checks that do not depend on `practice_*.out`;
+- runtime observations from the official `Linux_new` runner;
+- online submission results when discussing formal-round score.
 
 ## 2026-04-08 / v0.4
 
@@ -3123,3 +2924,98 @@ If exact metrics are available, record them in plain language, for example:
 - Keep all pre-`2026-04-10` notebook content as archived context only.
 - Use `Linux_new/solution/Solution.cpp` as the active solver path.
 - Treat `Linux_new/solution/344620_old.cpp` as reference-only until it is revalidated against the formal-round rules.
+
+## 2026-04-10 / formal-round 630000 promotion and complexity review
+
+### Goal
+
+- Promote `Linux_new/solution/630000.cpp` into the active formal-round submission path `Linux_new/solution/Solution.cpp`.
+- Re-evaluate the algorithm independently under formal-round scoring instead of inheriting practice-round assumptions.
+- Push the query-side complexity below the previous convex-path `O(m+n)` scan where that is actually achievable.
+
+### Current Understanding
+
+- The promoted `630000.cpp` line had three materially different paths:
+- convex polygons: exact separating vector via a linear scan over all candidate axes;
+- large non-convex polygons: a speed-first sampled-axis approximation path;
+- smaller non-convex polygons: an exact general path based on triangle-pair Minkowski cells, boundary extraction, and nearest-boundary queries.
+- The formal-round score is extremely sensitive to even a small number of invalid answers because the top tail is reweighted heavily.
+- Therefore a tiny correctness loss can dominate a modest runtime gain.
+- The visible practice files are only historical regression assets, but they are still useful for checking whether a candidate is numerically fragile after five-decimal output rounding.
+
+### Hypothesis
+
+- The quickest score gain is not necessarily a deeper asymptotic redesign; it may be to remove a few rounding-induced failures that survive otherwise fast exact geometry.
+- For convex overlap regions, the old per-query linear axis scan can be replaced by an explicit convex NFP region plus faster point-location and nearest-boundary machinery.
+- For very large non-convex inputs, a strict exact worst-case `o(m+n)` query on the original polygon sizes is likely not generally available with only modest preprocessing, because the exact overlap region can itself have quadratic complexity.
+- A safe convex-hull fallback can still give a practically strong formal-round tradeoff:
+- guaranteed correctness;
+- short-enough vectors in many cases;
+- and a query path whose dependence is on hull complexity rather than full polygon complexity.
+
+### Method
+
+- Copied `630000.cpp` into the active file `Linux_new/solution/Solution.cpp`.
+- Added a small outward safety inflation before final output on exact nearest-boundary vectors to absorb five-decimal rounding loss.
+- Added convex-hull extraction and convex Minkowski-sum construction for a direct convex overlap-region representation.
+- Added a dedicated convex-region solver:
+- logarithmic point-in-convex test;
+- BVH-based nearest-boundary lookup;
+- and the same small safety inflation before output.
+- Replaced the old large-instance sampled-axis approximation fallback with a convex-hull-based safe fallback.
+- Kept the existing exact general non-convex path for the smaller instances where its preprocessing remains acceptable.
+
+### Expected Impact
+
+- Convex and hull-fallback queries no longer need to linearly scan every edge normal.
+- Five-decimal output should stop invalidating otherwise-correct exact vectors near the boundary.
+- Large hidden cases should trade a little vector quality for much lower correctness risk compared with the prior approximate fallback.
+
+### Experiment Summary
+
+- `practice_1`, original `630000.cpp`:
+- `9993 / 10000` correct;
+- solve time `3 ms`;
+- total score `1048`.
+- `practice_1`, new `Solution.cpp`:
+- `10000 / 10000` correct;
+- solve time `3 ms`;
+- total score `1232`.
+- `practice_6`, original `630000.cpp`:
+- `9975 / 10000` correct;
+- solve time `4 ms`;
+- total score `1508`.
+- `practice_6`, new `Solution.cpp`:
+- `10000 / 10000` correct;
+- solve time `5 ms`;
+- total score `2550`.
+
+### Result
+
+- The most immediate improvement came from numerical robustness, not from raw runtime reduction.
+- The added output safety margin was worth far more than its tiny vector-length penalty on the visible regressions.
+- The active convex-side query structure is now materially better than the old axis-by-axis `O(m+n)` scan.
+- The large-instance fallback is now correctness-first instead of approximation-first.
+
+### Complexity Interpretation
+
+- Convex or hull-fallback preprocessing now builds an explicit convex overlap region with size `H`.
+- Query-side containment on that region is `O(log H)`.
+- Nearest-boundary lookup uses a BVH and is practically sublinear in `H`, although this is not a formal worst-case `O(log H)` guarantee.
+- For the exact general non-convex path, the algorithmic bottleneck is still the size of the exact overlap-region representation, not the final nearest-boundary query itself.
+- Therefore, for arbitrary simple polygons, a universal exact worst-case query guarantee of `o(m+n)` with only light preprocessing is not something this notebook can justify today.
+
+### Risks / Open Questions
+
+- The visible regression set did not trigger the new convex-hull large-instance fallback threshold, so that branch is compile-validated and reasoned through, but not yet strongly benchmarked on judge-like oversized concave pairs.
+- The BVH nearest-boundary lookup is a practical acceleration, not a proof-level optimal data structure.
+- If hidden formal-round data rewards much shorter vectors more than expected, the convex-hull safe fallback may be too conservative on some large concave pairs.
+
+### Next Decision
+
+- Keep the promoted `Linux_new/solution/Solution.cpp` as the active formal-round candidate.
+- Treat the new safety inflation as mandatory unless judge evidence shows it is overly conservative.
+- If more optimization time is available, the next serious direction is not another practice-style micro-optimization.
+- The next direction should be one of:
+- a stronger exact convex-region nearest-boundary data structure with firmer `O(log H)` behavior;
+- or a better large non-convex fallback criterion that spends the exact general preprocessing budget only when it is genuinely affordable.
