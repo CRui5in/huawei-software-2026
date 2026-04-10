@@ -9,6 +9,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -446,13 +447,150 @@ static vector<Pt> triangleToPolygon(const array<Pt, 3>& tri) {
     return poly;
 }
 
+struct VertexKey {
+    long long x = 0;
+    long long y = 0;
+
+    bool operator==(const VertexKey& o) const { return x == o.x && y == o.y; }
+    bool operator<(const VertexKey& o) const { return x != o.x ? x < o.x : y < o.y; }
+};
+
+struct VertexKeyHash {
+    std::size_t operator()(const VertexKey& v) const noexcept {
+        std::size_t h = (std::size_t)(std::uint64_t)v.x;
+        h ^= (std::size_t)(std::uint64_t)v.y + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct EdgeKey {
+    VertexKey a;
+    VertexKey b;
+
+    bool operator==(const EdgeKey& o) const { return a == o.a && b == o.b; }
+};
+
+struct EdgeKeyHash {
+    std::size_t operator()(const EdgeKey& e) const noexcept {
+        std::size_t h = VertexKeyHash{}(e.a);
+        h ^= VertexKeyHash{}(e.b) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+static inline VertexKey buildVertexKey(const Pt& p) {
+    static constexpr ld vertexKeyStep = 1e-10;
+    return {std::llround(p.x / vertexKeyStep), std::llround(p.y / vertexKeyStep)};
+}
+
+static inline EdgeKey buildEdgeKey(const Pt& a, const Pt& b) {
+    VertexKey ka = buildVertexKey(a);
+    VertexKey kb = buildVertexKey(b);
+    if (kb < ka) std::swap(ka, kb);
+    return {ka, kb};
+}
+
+static bool tryMergeConvexParts(const vector<Pt>& a, const vector<Pt>& b, ld areaA, ld areaB, vector<Pt>& merged) {
+    vector<Pt> pts;
+    pts.reserve(a.size() + b.size());
+    pts.insert(pts.end(), a.begin(), a.end());
+    pts.insert(pts.end(), b.begin(), b.end());
+
+    vector<Pt> hull = convexHull(std::move(pts));
+    if (hull.size() < 3) return false;
+
+    ld areaHull = fast_abs(polygonArea2(hull)) * 0.5;
+    ld areaSum = areaA + areaB;
+    ld areaTol = 1e-9 * std::max<ld>(1.0, areaSum);
+    if (fast_abs(areaHull - areaSum) > areaTol) return false;
+
+    rotateToCanonicalStart(hull);
+    merged = std::move(hull);
+    return true;
+}
+
 static vector<vector<Pt>> buildConvexParts(const vector<Pt>& poly) {
     if (isConvexCCW(poly)) return {poly};
     auto tris = triangulateEarClipping(poly);
     vector<vector<Pt>> parts;
     parts.reserve(tris.size());
     for (const auto& tri : tris) parts.push_back(triangleToPolygon(tri));
-    return parts;
+    if (parts.size() <= 1) return parts;
+
+    int n = (int)parts.size();
+    vector<ld> area(n, 0);
+    vector<char> alive(n, 1);
+    vector<vector<int>> nbrs(n);
+    for (int i = 0; i < n; ++i) area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
+
+    std::unordered_map<EdgeKey, int, EdgeKeyHash> edgeOwner;
+    edgeOwner.reserve((size_t)n * 8 + 1);
+    for (int i = 0; i < n; ++i) {
+        int m = (int)parts[i].size();
+        for (int j = 0; j < m; ++j) {
+            EdgeKey key = buildEdgeKey(parts[i][j], parts[i][(j + 1) % m]);
+            auto it = edgeOwner.find(key);
+            if (it == edgeOwner.end()) {
+                edgeOwner.emplace(key, i);
+            } else {
+                int u = it->second;
+                nbrs[i].push_back(u);
+                nbrs[u].push_back(i);
+            }
+        }
+    }
+
+    auto normalizeNbrs = [&](int id) {
+        auto& v = nbrs[id];
+        v.erase(std::remove_if(v.begin(), v.end(), [&](int x) { return x == id || !alive[x]; }), v.end());
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    for (int i = 0; i < n; ++i) normalizeNbrs(i);
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int i = 0; i < n && !changed; ++i) {
+            if (!alive[i]) continue;
+            normalizeNbrs(i);
+            vector<int> currentNbrs = nbrs[i];
+            for (int j : currentNbrs) {
+                if (!alive[j] || i == j) continue;
+
+                vector<Pt> merged;
+                if (!tryMergeConvexParts(parts[i], parts[j], area[i], area[j], merged)) continue;
+
+                vector<int> mergedNbrs = nbrs[i];
+                mergedNbrs.insert(mergedNbrs.end(), nbrs[j].begin(), nbrs[j].end());
+
+                parts[i] = std::move(merged);
+                area[i] = fast_abs(polygonArea2(parts[i])) * 0.5;
+                alive[j] = 0;
+
+                for (int u : mergedNbrs) {
+                    if (!alive[u] || u == i || u == j) continue;
+                    auto& adj = nbrs[u];
+                    for (int& x : adj) {
+                        if (x == j) x = i;
+                    }
+                    normalizeNbrs(u);
+                }
+
+                nbrs[i] = std::move(mergedNbrs);
+                normalizeNbrs(i);
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    vector<vector<Pt>> mergedParts;
+    mergedParts.reserve(parts.size());
+    for (int i = 0; i < n; ++i) {
+        if (alive[i]) mergedParts.push_back(std::move(parts[i]));
+    }
+    return mergedParts;
 }
 
 struct HalfPlane {
@@ -555,9 +693,17 @@ static bool cellContainedIn(const PolyCell& small, const PolyCell& large) {
     return true;
 }
 
-static bool cellHasStrictVertexInside(const PolyCell& small, const PolyCell& large) {
+static bool cellHasStrictSampleInside(const PolyCell& small, const PolyCell& large) {
     for (const auto& v : small.p) {
         if (pointInConvexRobust(large, v, bound_eps * 0.5) == 2) return true;
+    }
+    Pt centroid{0, 0};
+    for (const auto& v : small.p) centroid = centroid + v;
+    centroid = centroid / (ld)small.p.size();
+    if (pointInConvexRobust(large, centroid, bound_eps * 0.5) == 2) return true;
+    for (size_t i = 0; i < small.p.size(); ++i) {
+        Pt mid = (small.p[i] + small.p[(i + 1) % small.p.size()]) * 0.5;
+        if (pointInConvexRobust(large, mid, bound_eps * 0.5) == 2) return true;
     }
     return false;
 }
@@ -660,8 +806,9 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
             if (!cellContainedIn(cells[id], big)) continue;
 
             ld areaTol = 1e-9 * std::max<ld>(1.0, std::max(big.area, cells[id].area));
-            if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
-                cellHasStrictVertexInside(cells[id], big)) {
+            bool equivalent = cellEquivalent(cells[id], big);
+            bool strictInside = cellHasStrictSampleInside(cells[id], big);
+            if (equivalent || (big.area - cells[id].area > areaTol && strictInside)) {
                 contained = true;
                 break;
             }
@@ -1612,6 +1759,157 @@ struct GeneralSolver {
         return pointInUnion(q, bound_eps);
     }
 
+    static Pt extendAlongDirection(const Pt& v, ld push) {
+        ld len2 = norm2(v);
+        if (len2 <= dedup_eps * dedup_eps) return v;
+        ld len = std::sqrt(len2);
+        ld scale = 1.0 + push / len;
+        return v * scale;
+    }
+
+    bool certifyDirectionalAnswer(const Pt& q, const Pt& base, Pt& certified) const {
+        static constexpr array<ld, 9> pushes = {0.0, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4};
+        ld len2 = norm2(base);
+        if (len2 <= dedup_eps * dedup_eps) return false;
+        for (ld push : pushes) {
+            Pt trial = extendAlongDirection(base, push);
+            if (pointInUnion(q + trial, bound_eps) == 0) {
+                certified = trial;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool certifySegmentNormalAnswer(const Pt& q, int segId, const Pt& boundaryPt, Pt& certified) const {
+        const Segment& seg = boundary[segId];
+        if (seg.len2 <= dedup_eps * dedup_eps) return false;
+
+        ld len = std::sqrt(seg.len2);
+        Pt n = {-seg.ab.y / len, seg.ab.x / len};
+        Pt mid = (seg.a + seg.b) * 0.5;
+
+        ld diag = std::hypot(unionBox.maxx - unionBox.minx, unionBox.maxy - unionBox.miny);
+        ld probe = std::min<ld>(1e-5, std::max<ld>(1e-8, diag * 1e-9));
+
+        int leftState = pointInUnion(mid + n * probe, bound_eps);
+        int rightState = pointInUnion(mid - n * probe, bound_eps);
+
+        Pt outward;
+        bool ok = false;
+        if (leftState == 0 && rightState != 0) {
+            outward = n;
+            ok = true;
+        } else if (rightState == 0 && leftState != 0) {
+            outward = n * -1.0;
+            ok = true;
+        }
+        if (!ok) return false;
+
+        static constexpr array<ld, 7> pushes = {1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4};
+        for (ld push : pushes) {
+            Pt trialPoint = boundaryPt + outward * push;
+            if (pointInUnion(trialPoint, bound_eps) == 0) {
+                certified = trialPoint - q;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void collectNearestSegmentCandidates(const Pt& q, int maxCand, vector<int>& outIds) const {
+        outIds.clear();
+        if (boundary.empty() || maxCand <= 0) return;
+
+        vector<std::pair<ld, int>> best;
+        best.reserve((size_t)maxCand);
+
+        auto consider = [&](int segId) {
+            if (segId < 0) return;
+            for (const auto& item : best) {
+                if (item.second == segId) return;
+            }
+            Pt cand = nearestPointOnSegment(q, boundary[segId]);
+            ld d2 = dist2(q, cand);
+            if ((int)best.size() < maxCand) {
+                best.push_back({d2, segId});
+                return;
+            }
+            int worst = 0;
+            for (int i = 1; i < maxCand; ++i) {
+                if (best[i].first > best[worst].first) worst = i;
+            }
+            if (d2 < best[worst].first) best[worst] = {d2, segId};
+        };
+
+        if (cellGrid.ready && !bucketSeedCount.empty()) {
+            int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+            for (int i = 0; i < bucketSeedCount[bid]; ++i) consider(bucketSeedSegs[bid][i]);
+        }
+
+        if (segRoot == -1) {
+            for (int segId = 0; segId < (int)boundary.size(); ++segId) consider(segId);
+        } else {
+            struct NodeJob {
+                ld lower;
+                int node;
+                bool operator<(const NodeJob& o) const { return lower > o.lower; }
+            };
+
+            std::priority_queue<NodeJob> pq;
+            pq.push({rectMinDist2(q, segTree[segRoot].box), segRoot});
+
+            auto worstBest = [&]() {
+                if ((int)best.size() < maxCand) return std::numeric_limits<ld>::infinity();
+                ld worst = best[0].first;
+                for (const auto& item : best) {
+                    if (item.first > worst) worst = item.first;
+                }
+                return worst;
+            };
+
+            while (!pq.empty()) {
+                NodeJob job = pq.top();
+                pq.pop();
+                if (job.lower > worstBest() + 1e-18) break;
+
+                const BVHNode& nd = segTree[job.node];
+                if (nd.cnt > 0) {
+                    for (int i = 0; i < nd.cnt; ++i) consider(segOrd[nd.start + i]);
+                    continue;
+                }
+
+                pq.push({rectMinDist2(q, segTree[nd.l].box), nd.l});
+                pq.push({rectMinDist2(q, segTree[nd.r].box), nd.r});
+            }
+        }
+
+        std::sort(best.begin(), best.end(), [&](const auto& lhs, const auto& rhs) {
+            if (lhs.first != rhs.first) return lhs.first < rhs.first;
+            return lhs.second < rhs.second;
+        });
+        outIds.reserve(best.size());
+        for (const auto& item : best) outIds.push_back(item.second);
+    }
+
+    Pt certifiedBoundaryVector(const Pt& q) const {
+        Pt primary = nearestBoundaryVector(q);
+        Pt certified{0, 0};
+        if (certifyDirectionalAnswer(q, primary, certified)) return certified;
+
+        vector<int> candidates;
+        collectNearestSegmentCandidates(q, 12, candidates);
+        for (int segId : candidates) {
+            Pt boundaryPt = nearestPointOnSegment(q, boundary[segId]);
+            Pt base = boundaryPt - q;
+            if (certifyDirectionalAnswer(q, base, certified)) return certified;
+            if (certifySegmentNormalAnswer(q, segId, boundaryPt, certified)) return certified;
+        }
+
+        if (certifyDirectionalAnswer(q, extendAlongDirection(primary, 1e-3), certified)) return certified;
+        return primary;
+    }
+
     void nearestBoundaryDfs(int u, const Pt& q, ld& best, Pt& bestp) const {
         const BVHNode& nd = segTree[u];
         if (rectMinDist2(q, nd.box) > best + 1e-18) return;
@@ -1715,7 +2013,7 @@ struct GeneralSolver {
 
     Pt solve(const Pt& q) const {
         if (queryUnionState(q) != 2) return {0, 0};
-        Pt ans = nearestBoundaryVector(q);
+        Pt ans = certifiedBoundaryVector(q);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
         return ans;

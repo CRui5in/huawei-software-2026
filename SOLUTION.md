@@ -191,6 +191,151 @@ If exact metrics are available, record them in plain language, for example:
 - Use future checker-driven experiments to determine whether remaining hidden risk comes from output conservatism or from deeper non-convex boundary modeling errors.
 - Only start heavier geometry changes after this corrected baseline has been submitted and compared.
 
+## 2026-04-10 / formal-v0.2
+
+### Goal
+
+- Move the formal-round general solver away from the old “nearest boundary point is trusted immediately” rule.
+- Add a certified-exit path so candidate answers are checked against the current union model before they are returned.
+
+### Current Understanding
+
+- The archived general path still computes one nearest boundary vector and returns it directly.
+- Under formal-round scoring, this is dangerous even when the nearest boundary geometry is mostly right, because:
+- the nearest segment can be numerically wrong near ambiguous cells;
+- or the shortest candidate can still land on an unstable touching state rather than a safely separated state.
+- The output safety margin added in `formal-v0.1` fixed visible misses, but it did not change the query-side trust model.
+
+### Hypothesis
+
+- A low-risk formal-round improvement is to keep the current boundary representation, but stop trusting the first nearest candidate blindly.
+- If the first candidate is certified outside the union quickly, the extra cost should stay small.
+- If it is not, then falling back to several nearest boundary segments should recover cases where the first segment is not the right exit witness.
+
+### Method
+
+- Made `pruneContainedCells` more conservative:
+- exact-equivalent cells are still removed;
+- otherwise, a smaller cell is pruned only when there is both a real area gap and a strict interior sample inside the larger cell.
+- Added query-side certification in `GeneralSolver`:
+- first test the primary nearest-boundary answer with a sequence of tiny directional outward pushes;
+- if that does not certify, collect several nearest boundary segments using a bounded best-first BVH search;
+- test those candidates one by one with the same certification path;
+- if needed, also try a short segment-normal push using the inferred outside side of the segment.
+
+### Expected Impact
+
+- Increase robustness on hidden cases where the nearest boundary point is slightly wrong or numerically fragile.
+- Keep asymptotic query complexity close to the current structure by using the expensive fallback only when the first candidate is suspicious.
+
+### Experiment Summary
+
+- Formal-round runner and checker were rerun on all visible practice sets after the certified-exit change.
+- Correctness:
+- `practice_1` through `practice_7` all remained at `10000 / 10000`.
+- Visible solving times from the interactor logs were:
+- `practice_1`: `3 ms`
+- `practice_2`: `2 ms`
+- `practice_3`: `5 ms`
+- `practice_4`: `2 ms`
+- `practice_5`: `2 ms`
+- `practice_6`: `3 ms`
+- `practice_7`: `3 ms`
+- Visible preprocessing times from the interactor logs were:
+- `practice_1`: `0 ms`
+- `practice_2`: `0 ms`
+- `practice_3`: `14 ms`
+- `practice_4`: `0 ms`
+- `practice_5`: `0 ms`
+- `practice_6`: `0 ms`
+- `practice_7`: `1 ms`
+
+### Result
+
+- This round did not improve visible correctness beyond the already repaired `formal-v0.1` baseline, but it preserved perfect visible correctness while making the general solver much less trusting of a single boundary candidate.
+- The visible cost was an increase in query time, especially on `practice_3`, where solving time moved into the `5 ms` range.
+- That slowdown is acceptable for now because the formal-round target has already shifted strongly toward hidden-case correctness.
+
+### Risks / Open Questions
+
+- The visible set does not prove that the fallback path is actually firing on the hidden cases that matter.
+- Conservative cell pruning may keep too many cells on large hidden polygon pairs, increasing preprocessing cost.
+- If hidden failures are mainly due to wrong boundary topology rather than wrong candidate selection, this round will not be sufficient by itself.
+
+### Next Decision
+
+- Keep the certified-exit logic, because it directly matches the formal-round objective.
+- Next, reduce part-count explosion so the more conservative geometry model does not create unacceptable preprocessing growth.
+
+## 2026-04-10 / formal-v0.3
+
+### Goal
+
+- Reduce the non-convex decomposition fragmentation before Minkowski cell construction.
+- Keep the merge rule conservative enough that convexity is only changed when the merged polygon is strongly validated.
+
+### Current Understanding
+
+- The current formal-round code still starts from ear-clipped triangles, which is safe but can create too many convex parts.
+- Since the general preprocessing builds one convex-pair Minkowski cell for every pair of convex parts, any reduction in part count directly reduces the later `partsA * partsB` workload.
+- The visible practice set is too small to expose the real worst-case benefit, but it can still detect correctness regressions and obvious time explosions.
+
+### Hypothesis
+
+- A conservative adjacency-based convex merge should be safe enough if it only merges two neighboring convex parts when the convex hull of all their vertices preserves total area within a tight tolerance.
+- Even if the visible time improvement is small, this should still be a better formal-round direction than leaving the solver locked to pure triangles.
+
+### Method
+
+- Added an adjacency graph over the initial triangle parts using shared edges.
+- Repeatedly attempted merges only between adjacent active parts.
+- Accepted a merge only when the convex hull of the combined vertices matched the sum of part areas within a tight tolerance, then updated the adjacency graph conservatively.
+
+### Expected Impact
+
+- Lower convex-part counts on merge-friendly non-convex polygons.
+- Reduce downstream Minkowski cell count without changing the high-level query framework.
+
+### Experiment Summary
+
+- Formal-round runner and checker were rerun on all visible practice sets after conservative convex merging was added.
+- Correctness:
+- `practice_1` through `practice_7` all remained at `10000 / 10000`.
+- Visible solving times from the interactor logs were:
+- `practice_1`: `2 ms`
+- `practice_2`: `2 ms`
+- `practice_3`: `4 ms`
+- `practice_4`: `2 ms`
+- `practice_5`: `3 ms`
+- `practice_6`: `3 ms`
+- `practice_7`: `2 ms`
+- Visible preprocessing times from the interactor logs were:
+- `practice_1`: `0 ms`
+- `practice_2`: `0 ms`
+- `practice_3`: `15 ms`
+- `practice_4`: `0 ms`
+- `practice_5`: `0 ms`
+- `practice_6`: `0 ms`
+- `practice_7`: `1 ms`
+
+### Result
+
+- Visible correctness stayed perfect.
+- Relative to `formal-v0.2`, visible query time improved slightly on several files, most clearly on `practice_3` (`5 ms` to `4 ms`) and `practice_7` (`3 ms` to `2 ms`).
+- Visible preprocessing did not improve on the small public set; `practice_3` remained around `15 ms`.
+- The main reason to keep this change is still hidden-case scaling rather than visible-set speed.
+
+### Risks / Open Questions
+
+- The conservative merge rule may still be too weak to collapse enough parts on truly hard hidden polygons.
+- If merge order matters strongly, a greedy first-fit pass may leave substantial optimization on the table.
+- Hidden formal-round behavior still depends heavily on the correctness of the boundary extraction layer after cell construction.
+
+### Next Decision
+
+- Keep the conservative merge as the new baseline.
+- The next large formal-round target should be the boundary construction layer itself, because that is now the most likely remaining source of hidden correctness loss.
+
 ## 2026-04-08 / v0.4
 
 ### Goal
