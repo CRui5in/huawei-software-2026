@@ -3261,3 +3261,31 @@ If exact metrics are available, record them in plain language, for example:
 - In particular, prefer optimizations that preserve the same routing decisions while reducing:
 - mixed-case preprocessing cost;
 - or per-query exact boundary search overhead.
+
+## 2026-04-10 Formal Round: Black-Box Submission Control Plan
+
+### Active Assumption
+
+- The official judge feedback is a single noisy total score, and repeated submissions of the same source can fluctuate by about `20k`.
+- Therefore a local experiment suite is useful for guarding correctness, but it is not sufficient to identify which solver change actually moved the official score.
+- From this point on, official submission experiments should change exactly one major variable at a time.
+
+### Controlled Submission Matrix
+
+- `baseline_f25d79b`:
+- current stable candidate with shape-aware routing, one-side-convex exact build, and `FastCache`.
+- `route_28fd087`:
+- remove only the one-side-convex exact-build upgrade by going back to the older `28fd087` source snapshot.
+- This isolates whether the mixed convex/non-convex exact construction itself helps or hurts hidden sets.
+- `nocache_f25d79b`:
+- keep the current stable routing and exact build, but disable only `FastCache`.
+- This isolates whether hidden query streams contain enough repetition to justify the cache.
+
+### Interpretation Rule
+
+- Compare every candidate against the same baseline submission window, not against a stale historical score.
+- A gain or loss smaller than about `20k` should be treated as inconclusive until another controlled comparison supports it.
+- A gain or loss clearly larger than that band is informative enough to move the next optimization step:
+- if `route_28fd087` beats baseline, revisit the one-side-convex exact-build path;
+- if `nocache_f25d79b` beats baseline, hidden query streams are likely mostly non-repeated and cache overhead should be reduced or removed;
+- if both lose, keep the current stable candidate and focus next on exact boundary construction rather than routing or cache policy.

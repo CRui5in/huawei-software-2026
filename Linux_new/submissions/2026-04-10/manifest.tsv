@@ -1,0 +1,4 @@
+zip	source	hypothesis	local_sanity	signal_if_higher	signal_if_lower
+baseline_f25d79b.zip	baseline_f25d79b.cpp	Current stable candidate with one-side-convex exact build and FastCache enabled	practice_1 AC, practice_3 AC	Reference point	Reference point
+route_28fd087.zip	route_28fd087.cpp	Revert only the one-side-convex exact-build upgrade while keeping shape-aware routing	practice_1 AC	If it beats baseline, one-side-convex exact build is hurting hidden; if close, the effect is mostly noise	If it loses clearly, keep the newer exact build and stop revisiting that axis
+nocache_f25d79b.zip	nocache_f25d79b.cpp	Disable FastCache only, keep the current routing and exact build	practice_1 AC, practice_3 AC	If it beats baseline, hidden queries are mostly non-repeated and the cache is a net tax	If it loses clearly, hidden has useful repetition or cache overhead is not the bottleneck
