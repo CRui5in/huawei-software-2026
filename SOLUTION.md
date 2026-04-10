@@ -3110,3 +3110,33 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep this shape-aware gating in the active candidate.
 - If hidden-score feedback is positive, the next stronger version should replace raw triangle-count budgeting with a true convex-part workload estimate rather than another purely size-based threshold.
+
+## 2026-04-10 / formal-round rejected merged-convex-part routing
+
+### Goal
+
+- Improve hidden score by replacing the remaining heuristic dispatch with routing based on actual merged convex-part workload.
+
+### Tested Idea
+
+- Build merged convex parts first.
+- Route by:
+- `partProduct = partsA.size() * partsB.size()`;
+- `workEstimate = sumPartVertsA * sumPartVertsB`.
+- Let more large-but-mergeable cases stay on the exact path.
+
+### Hidden Feedback
+
+- The stable candidate at `28fd087` reached `787849`.
+- After enabling merged-convex-part routing, the hidden score dropped to `683055`.
+
+### Conclusion
+
+- Treat this direction as rejected in its current form.
+- The visible regressions stayed clean, but hidden feedback shows that the convex-part merge or the expanded exact-region admission rule is still not reliable enough.
+- The most likely issue is that the merge criterion based on shared edges plus area-preserving convex hull was too optimistic for hidden formal-round cases.
+
+### Next Decision
+
+- Keep the branch on the `28fd087` line rather than the merged-convex-part routing branch.
+- Future work should focus on improving the existing exact path or the conservative hull fallback without using convex-part merging as a correctness-critical admission step.
