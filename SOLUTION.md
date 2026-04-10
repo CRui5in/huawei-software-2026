@@ -3019,3 +3019,32 @@ If exact metrics are available, record them in plain language, for example:
 - The next direction should be one of:
 - a stronger exact convex-region nearest-boundary data structure with firmer `O(log H)` behavior;
 - or a better large non-convex fallback criterion that spends the exact general preprocessing budget only when it is genuinely affordable.
+
+## 2026-04-10 / formal-round rejected large-fallback shortening
+
+### Goal
+
+- Try to improve hidden-score vector quality on the large concave fallback path.
+
+### Tested Idea
+
+- Add an overlap oracle on the original polygons inside the large fallback.
+- Use that oracle to:
+- return the zero vector immediately when the original polygons appear already disjoint;
+- and shrink fallback directions by binary search along the chosen direction.
+
+### Hidden Feedback
+
+- This direction was submitted after the `767691` candidate.
+- Hidden score dropped sharply to `542651`.
+
+### Conclusion
+
+- Treat this direction as rejected.
+- The visible regressions were not sufficient to expose the failure mode.
+- The most likely issue is that the fallback oracle was not strong enough to certify correctness on all large concave hidden cases, so it should not be used as a correctness gate in the active candidate.
+
+### Next Decision
+
+- Keep the branch on the pre-regression stable candidate.
+- Future improvement attempts should avoid using a lightweight overlap oracle as the final correctness certificate for large non-convex cases.
