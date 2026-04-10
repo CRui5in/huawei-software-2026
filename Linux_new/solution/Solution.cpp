@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -12,6 +13,7 @@
 #include <vector>
 
 using std::array;
+using std::cerr;
 using std::cin;
 using std::cout;
 using std::size_t;
@@ -23,6 +25,102 @@ using ld = double;
 static constexpr ld dedup_eps = 1e-12;
 static constexpr ld sep_eps = 1e-10;
 static constexpr ld bound_eps = 5e-10;
+
+#ifndef HUAWEI_ROUTE_SMALL_TRI_CAP
+#define HUAWEI_ROUTE_SMALL_TRI_CAP 9000LL
+#endif
+#ifndef HUAWEI_ROUTE_SMALL_VERTEX_CAP
+#define HUAWEI_ROUTE_SMALL_VERTEX_CAP 12000LL
+#endif
+#ifndef HUAWEI_ROUTE_HARD_TRI_CAP
+#define HUAWEI_ROUTE_HARD_TRI_CAP 22000LL
+#endif
+#ifndef HUAWEI_ROUTE_HARD_VERTEX_CAP
+#define HUAWEI_ROUTE_HARD_VERTEX_CAP 28000LL
+#endif
+#ifndef HUAWEI_ROUTE_HARD_REFLEX_CAP
+#define HUAWEI_ROUTE_HARD_REFLEX_CAP 2500LL
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_TRI_CAP
+#define HUAWEI_ROUTE_ESCAPE_TRI_CAP 17000LL
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_VERTEX_CAP
+#define HUAWEI_ROUTE_ESCAPE_VERTEX_CAP 21000LL
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_REFLEX_CAP
+#define HUAWEI_ROUTE_ESCAPE_REFLEX_CAP 900LL
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_HULL_CAP
+#define HUAWEI_ROUTE_ESCAPE_HULL_CAP 5000LL
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_FILL_MIN
+#define HUAWEI_ROUTE_ESCAPE_FILL_MIN 0.72
+#endif
+#ifndef HUAWEI_ROUTE_ESCAPE_FILL_PRODUCT
+#define HUAWEI_ROUTE_ESCAPE_FILL_PRODUCT 0.60
+#endif
+
+#ifndef HUAWEI_SIGNATURE_QUANT
+#define HUAWEI_SIGNATURE_QUANT 1e-9
+#endif
+#ifndef HUAWEI_AREA_TOL_SCALE
+#define HUAWEI_AREA_TOL_SCALE 1e-9
+#endif
+
+#ifndef HUAWEI_CELL_GRID_SCALE
+#define HUAWEI_CELL_GRID_SCALE 2
+#endif
+#ifndef HUAWEI_CELL_GRID_BIAS
+#define HUAWEI_CELL_GRID_BIAS 1
+#endif
+#ifndef HUAWEI_EDGE_GRID_SCALE
+#define HUAWEI_EDGE_GRID_SCALE 2
+#endif
+#ifndef HUAWEI_EDGE_GRID_BIAS
+#define HUAWEI_EDGE_GRID_BIAS 1
+#endif
+#ifndef HUAWEI_EDGE_GRID_REF_MIN
+#define HUAWEI_EDGE_GRID_REF_MIN 50000LL
+#endif
+#ifndef HUAWEI_EDGE_GRID_REF_FACTOR
+#define HUAWEI_EDGE_GRID_REF_FACTOR 12LL
+#endif
+
+#ifndef HUAWEI_BVH_LEAF_SIZE
+#define HUAWEI_BVH_LEAF_SIZE 8
+#endif
+#ifndef HUAWEI_INTERIOR_SEED_COUNT
+#define HUAWEI_INTERIOR_SEED_COUNT 9
+#endif
+#ifndef HUAWEI_ENABLE_STDERR_DIAG
+#define HUAWEI_ENABLE_STDERR_DIAG 0
+#endif
+
+static constexpr long long route_small_tri_cap = HUAWEI_ROUTE_SMALL_TRI_CAP;
+static constexpr long long route_small_vertex_cap = HUAWEI_ROUTE_SMALL_VERTEX_CAP;
+static constexpr long long route_hard_tri_cap = HUAWEI_ROUTE_HARD_TRI_CAP;
+static constexpr long long route_hard_vertex_cap = HUAWEI_ROUTE_HARD_VERTEX_CAP;
+static constexpr long long route_hard_reflex_cap = HUAWEI_ROUTE_HARD_REFLEX_CAP;
+static constexpr long long route_escape_tri_cap = HUAWEI_ROUTE_ESCAPE_TRI_CAP;
+static constexpr long long route_escape_vertex_cap = HUAWEI_ROUTE_ESCAPE_VERTEX_CAP;
+static constexpr long long route_escape_reflex_cap = HUAWEI_ROUTE_ESCAPE_REFLEX_CAP;
+static constexpr long long route_escape_hull_cap = HUAWEI_ROUTE_ESCAPE_HULL_CAP;
+static constexpr ld route_escape_fill_min = HUAWEI_ROUTE_ESCAPE_FILL_MIN;
+static constexpr ld route_escape_fill_product = HUAWEI_ROUTE_ESCAPE_FILL_PRODUCT;
+
+static constexpr ld signature_quant = HUAWEI_SIGNATURE_QUANT;
+static constexpr ld area_tol_scale = HUAWEI_AREA_TOL_SCALE;
+
+static constexpr int cell_grid_scale = HUAWEI_CELL_GRID_SCALE;
+static constexpr int cell_grid_bias = HUAWEI_CELL_GRID_BIAS;
+static constexpr int edge_grid_scale = HUAWEI_EDGE_GRID_SCALE;
+static constexpr int edge_grid_bias = HUAWEI_EDGE_GRID_BIAS;
+static constexpr long long edge_grid_ref_min = HUAWEI_EDGE_GRID_REF_MIN;
+static constexpr long long edge_grid_ref_factor = HUAWEI_EDGE_GRID_REF_FACTOR;
+
+static constexpr int bvh_leaf_size = HUAWEI_BVH_LEAF_SIZE;
+static constexpr int interior_seed_count = HUAWEI_INTERIOR_SEED_COUNT;
+static constexpr bool enable_stderr_diag = (HUAWEI_ENABLE_STDERR_DIAG != 0);
 
 static inline ld fast_abs(ld x) { return x < 0 ? -x : x; }
 
@@ -506,7 +604,7 @@ struct CellSignatureHash {
     }
 };
 
-static inline long long quantizeSignature(ld x) { return std::llround(x / 1e-9); }
+static inline long long quantizeSignature(ld x) { return std::llround(x / signature_quant); }
 
 static CellSignature buildCellSignature(const PolyCell& cell) {
     CellSignature sig;
@@ -563,7 +661,7 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
             if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
             if (!cellContainedIn(cells[id], big)) continue;
 
-            ld areaTol = 1e-9 * std::max<ld>(1.0, std::max(big.area, cells[id].area));
+            ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
             if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
                 cellHasStrictVertexInside(cells[id], big)) {
                 contained = true; break;
@@ -649,7 +747,7 @@ struct UniformGrid {
 
     void init(const vector<PolyCell>& cells, const Box& b) {
         if (cells.empty()) return;
-        int targetBins = std::max(4, (int)std::sqrt((ld)cells.size()) * 2 + 1);
+        int targetBins = std::max(4, (int)std::sqrt((ld)cells.size()) * cell_grid_scale + cell_grid_bias);
         ld w = std::max<ld>(1e-6, b.maxx - b.minx), h = std::max<ld>(1e-6, b.maxy - b.miny);
         ld ratio = std::sqrt(w / h);
         nx = std::max(1, (int)std::round(std::sqrt((ld)targetBins) * ratio));
@@ -918,14 +1016,14 @@ struct GeneralSolver {
         };
 
         bool usedGrid = false;
-        int edgeBins = std::max(4, (int)std::sqrt((ld)E) * 3 + 1);
+        int edgeBins = std::max(4, (int)std::sqrt((ld)E) * edge_grid_scale + edge_grid_bias);
         BucketGrid edgeGrid;
         edgeGrid.init(edgeBox, edgeBins * edgeBins);
 
         size_t totalRefs = 0;
         for (int i = 0; i < E; ++i) totalRefs += (size_t)edgeGrid.addBox(edges[i].box, i);
 
-        size_t gridRefLimit = std::max<size_t>(50000, (size_t)E * 12);
+        size_t gridRefLimit = std::max<size_t>((size_t)edge_grid_ref_min, (size_t)E * (size_t)edge_grid_ref_factor);
         if (totalRefs <= gridRefLimit) {
             vector<std::uint64_t> pairKeys;
             pairKeys.reserve(std::max<size_t>(1024, totalRefs));
@@ -1079,7 +1177,7 @@ struct GeneralSolver {
         int id = (int)segTree.size();
         segTree.push_back({});
 
-        if (r - l <= 8) {
+        if (r - l <= bvh_leaf_size) {
             Box b;
             for (int i = l; i < r; ++i) { b.add(boundary[segOrd[i]].a); b.add(boundary[segOrd[i]].b); }
             segTree[id].box = b; segTree[id].start = l; segTree[id].cnt = r - l;
@@ -1172,6 +1270,7 @@ struct GeneralSolver {
         bucketSeedSegs.assign(totalBuckets, {}); bucketSeedCount.assign(totalBuckets, 0);
         static constexpr array<ld, 9> sx = {0.0, 0.5, 1.0, 0.0, 0.5, 1.0, 0.0, 0.5, 1.0};
         static constexpr array<ld, 9> sy = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0};
+        static constexpr array<int, 9> interiorSeedOrder = {4, 1, 3, 5, 7, 0, 2, 6, 8};
 
         for (int y = 0; y < cellGrid.ny; ++y) {
             for (int x = 0; x < cellGrid.nx; ++x) {
@@ -1180,7 +1279,12 @@ struct GeneralSolver {
 
                 ld x0 = cellGrid.minx + x * cellGrid.dx, y0 = cellGrid.miny + y * cellGrid.dy;
                 array<int, 9> seeds; seeds.fill(-1); int count = 0;
-                for (int k = 0; k < 9; ++k) {
+                int wanted = 9;
+                if (!bucketState.empty() && bucketState[bid] == 2) {
+                    wanted = std::max(1, std::min(interior_seed_count, 9));
+                }
+                for (int ordIdx = 0; ordIdx < wanted; ++ordIdx) {
+                    int k = (wanted == 9 ? ordIdx : interiorSeedOrder[ordIdx]);
                     ld best = std::numeric_limits<ld>::infinity(); int bestSeg = -1;
                     Pt probe{x0 + sx[k] * cellGrid.dx, y0 + sy[k] * cellGrid.dy};
                     nearestBoundarySeedDfs(segRoot, probe, best, bestSeg);
@@ -1287,6 +1391,12 @@ struct GeneralSolver {
         buildBucketStates();
         buildSegBVHIndex();
         buildBucketSeeds();
+        if (enable_stderr_diag) {
+            cerr << "[diag] general cells=" << cells.size()
+                 << " boundary=" << boundary.size()
+                 << " grid=" << cellGrid.nx << "x" << cellGrid.ny
+                 << " interiorSeedCount=" << interior_seed_count << '\n';
+        }
     }
 
     Pt solve(const Pt& q) const {
@@ -1330,7 +1440,7 @@ struct ConvexRegionSolver {
         int id = (int)segTree.size();
         segTree.push_back({});
 
-        if (r - l <= 8) {
+        if (r - l <= bvh_leaf_size) {
             Box b;
             for (int i = l; i < r; ++i) {
                 b.add(boundary[segOrd[i]].a);
@@ -1531,17 +1641,28 @@ struct Solver {
         long long triProduct = triA * triB;
         long long vertexProduct = nA * nB;
 
-        if (triProduct <= 9000 && vertexProduct <= 12000) return plan;
+        if (triProduct <= route_small_tri_cap && vertexProduct <= route_small_vertex_cap) {
+            if (enable_stderr_diag) {
+                cerr << "[diag] route=exact-small triProduct=" << triProduct
+                     << " vertexProduct=" << vertexProduct << '\n';
+            }
+            return plan;
+        }
 
         int reflexA = countReflexVertices(A);
         int reflexB = countReflexVertices(B);
         long long reflexProduct = (long long)std::max(1, reflexA) * (long long)std::max(1, reflexB);
 
         // Hard cap: beyond this range, keep the conservative hull fallback.
-        if (triProduct > 22000 || vertexProduct > 28000 || reflexProduct > 2500) {
+        if (triProduct > route_hard_tri_cap || vertexProduct > route_hard_vertex_cap || reflexProduct > route_hard_reflex_cap) {
             plan.useHull = true;
             plan.hullA = convexHull(A);
             plan.hullB = convexHull(B);
+            if (enable_stderr_diag) {
+                cerr << "[diag] route=hull-hard triProduct=" << triProduct
+                     << " vertexProduct=" << vertexProduct
+                     << " reflexProduct=" << reflexProduct << '\n';
+            }
             return plan;
         }
 
@@ -1562,13 +1683,22 @@ struct Solver {
         // only when the hull approximation is likely to be loose but workload is
         // still moderate.
         bool exactEscape =
-            triProduct <= 17000 &&
-            vertexProduct <= 21000 &&
-            reflexProduct <= 900 &&
-            hullProduct <= 5000 &&
-            (fillMin <= 0.72 || fillProduct <= 0.60);
+            triProduct <= route_escape_tri_cap &&
+            vertexProduct <= route_escape_vertex_cap &&
+            reflexProduct <= route_escape_reflex_cap &&
+            hullProduct <= route_escape_hull_cap &&
+            (fillMin <= route_escape_fill_min || fillProduct <= route_escape_fill_product);
 
         plan.useHull = !exactEscape;
+        if (enable_stderr_diag) {
+            cerr << "[diag] route=" << (plan.useHull ? "hull-mid" : "exact-mid")
+                 << " triProduct=" << triProduct
+                 << " vertexProduct=" << vertexProduct
+                 << " reflexProduct=" << reflexProduct
+                 << " hullProduct=" << hullProduct
+                 << " fillMin=" << fillMin
+                 << " fillProduct=" << fillProduct << '\n';
+        }
         if (!plan.useHull) {
             plan.hullA.clear();
             plan.hullB.clear();
@@ -1585,6 +1715,7 @@ struct Solver {
         hullMode = false;
 
         if (convexMode) {
+            if (enable_stderr_diag) cerr << "[diag] route=convex-sat\n";
             satConvex.configure(0, 5e-6);
             satConvex.build(A, B);
             return;
@@ -1593,10 +1724,12 @@ struct Solver {
         ApproxPlan approxPlan = chooseApproxPlan(A, B);
         if (approxPlan.useHull) {
             hullMode = true;
+            if (enable_stderr_diag) cerr << "[diag] build=hull\n";
             hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 5e-6);
             return;
         }
 
+        if (enable_stderr_diag) cerr << "[diag] build=general\n";
         general.build(A, B);
     }
 
@@ -1605,12 +1738,14 @@ struct Solver {
     }
 
     Pt solve(const Pt& q) const {
+        // SAT convex solve (~26ns) is faster than cache overhead (~40ns), skip cache
+        if (convexMode) return satConvex.solve(q);
+
         Pt cachedAns;
         if (queryCache.lookup(q.x, q.y, cachedAns)) return cachedAns;
 
         Pt result;
-        if (convexMode) result = satConvex.solve(q);
-        else if (hullMode) result = hull.solve(q);
+        if (hullMode) result = hull.solve(q);
         else result = general.solve(q);
         queryCache.insert(q.x, q.y, result);
         return result;
@@ -1656,11 +1791,15 @@ int main() {
         Pt q;
         if (!(cin >> q.x >> q.y)) return 0;
         Pt ans = solver.solve(q);
-        
-        appendFixed5(out, ans.x);
-        out.push_back(' ');
-        appendFixed5(out, ans.y);
-        out.push_back('\n');
+
+        if (ans.x == 0.0 && ans.y == 0.0) {
+            out.append("0.00000 0.00000\n", 16);
+        } else {
+            appendFixed5(out, ans.x);
+            out.push_back(' ');
+            appendFixed5(out, ans.y);
+            out.push_back('\n');
+        }
     }
 
     if (interactive) {

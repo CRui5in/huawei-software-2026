@@ -3342,3 +3342,140 @@ If exact metrics are available, record them in plain language, for example:
 - Submit the current version (margin + SAT) to see if the SAT speed improvement adds to the margin improvement.
 - If score improves or stays stable, the SAT switch is confirmed safe online.
 - Future optimization should focus on speed improvements that preserve the proven output semantics, not on further margin or precision changes.
+
+## 2026-04-10 / formal-round parameter sweep preparation for online A/B
+
+### Goal
+
+- Stop treating visible `practice_*` timing as the final decision rule.
+- Use visible files only as a correctness and obvious-regression guardrail, then push single-variable candidates for online score comparison.
+
+### Current Understanding
+
+- User-reported current online score for `Linux_new/solution/Solution.cpp` is `795366`.
+- That is close enough to the previous best recorded line that local practice timing alone is not sufficient to rank small parameter changes confidently.
+- Therefore the right local objective is narrower:
+- reject variants that clearly regress visible behavior;
+- keep only single-variable candidates whose visible behavior stays stable and whose local timing is at least not obviously worse.
+
+### Method
+
+- Refactored `Linux_new/solution/Solution.cpp` so key routing and grid heuristics are controlled by compile-time constants with unchanged default values.
+- Added a default-off stderr diagnostic mode to expose:
+- route choice;
+- general-path cell and boundary counts;
+- grid dimensions.
+- Ran local sweeps on representative visible exact-small cases:
+- `practice_3`;
+- `practice_7`.
+
+### Experiment Summary
+
+- `interior_seed_count = 5`:
+- visible answers stayed identical to baseline; only the runner score line changed.
+- local timing was mixed: slightly better on `practice_3`, slightly worse or flat on `practice_7`.
+- `interior_seed_count = 1`:
+- no local upside strong enough to justify it.
+- `edge_grid_scale = 2`:
+- strongest local signal in this round.
+- repeated local timing on `practice_3` improved preprocessing noticeably versus the default `3`.
+- `edge_grid_scale = 4`:
+- clear local regression on `practice_3`; reject.
+- `cell_grid_scale = 3`:
+- local effect was small but not obviously harmful.
+- `edge_grid_scale = 2` plus `cell_grid_scale = 3`:
+- no clear additive win in the first local check; do not prioritize as the first online combination.
+
+### Result
+
+- Prepared three single-variable online candidates under `Linux_new/solution/`:
+- `candidate_edge2.cpp`
+- `candidate_cell3.cpp`
+- `candidate_seed5.cpp`
+- These are intentionally ranked ahead of any multi-parameter combination because online feedback should isolate one major variable at a time.
+
+### Next Decision
+
+- Preferred online submission order:
+- `candidate_edge2.cpp`
+- `candidate_seed5.cpp`
+- `candidate_cell3.cpp`
+- Keep the current `Solution.cpp` as the baseline anchor for comparison.
+
+### Online Follow-up
+
+- User-reported online scores for the three single-variable candidates were:
+- `candidate_edge2.cpp`: `798750`
+- `candidate_seed5.cpp`: `795929`
+- `candidate_cell3.cpp`: `798123`
+- Relative to the reported current baseline `795366`, all three were positive:
+- `edge2`: `+3384`
+- `seed5`: `+563`
+- `cell3`: `+2757`
+
+### Interpretation
+
+- The gains are much smaller than the previously assumed online noise band of about `20k`, so none of these candidates should yet be treated as decisively superior from one submission alone.
+- However, the ordering is still informative:
+- `edge_grid_scale = 2` is the strongest signal in this batch;
+- `cell_grid_scale = 3` is a secondary positive signal;
+- `interior_seed_count = 5` is only a weak positive signal and should be deprioritized.
+- Since both `edge2` and `cell3` moved in the same positive direction, the next useful controlled test is their combination against the unchanged baseline or against `edge2` alone.
+- `seed5` should not be promoted into the main line unless repeated online evidence becomes stronger.
+
+### Promotion Decision
+
+- Promote `edge_grid_scale = 2` into `Linux_new/solution/Solution.cpp` as the new default.
+- Keep `cell_grid_scale = 3` and `interior_seed_count = 5` as follow-up candidates only.
+- Reason:
+- `edge2` was the best single-variable online result in this batch;
+- promoting only the best single-variable change keeps the main line interpretable;
+- the `edge2 + cell3` combination still needs its own controlled online check.
+
+## 2026-04-10 / formal-round mainline promotion to user-reported 821918
+
+### Goal
+
+- Freeze the currently strongest known formal-round mainline before starting the next experiment cycle.
+- Record which changes were actually present in the promoted `Linux_new/solution/Solution.cpp`.
+
+### Current Understanding
+
+- User reported that the current mainline reached `821918` online.
+- The working `Solution.cpp` matches the saved snapshot `Linux_new/solution/821918.cpp`.
+- Relative to commit `6e3335c`, this line includes both the previously promoted `edge_grid_scale = 2` change and several low-level query-path reductions.
+
+### Method
+
+- Kept the exact-routing thresholds and grid heuristics configurable through compile-time constants, with the promoted default now using `edge_grid_scale = 2`.
+- Added adaptive boundary-seed probing so fully interior buckets can stop after a limited center-first seed order instead of always probing all nine seed sites.
+- Skipped the cache lookup on the convex SAT path because the SAT solve itself is cheaper than the cache overhead on that route.
+- Added a dedicated zero-vector output fast path so repeated `"0.00000 0.00000"` lines avoid the general fixed-point formatter.
+- Left stderr diagnostics default-off so the submission protocol stays unchanged.
+
+### Experiment Summary
+
+- Online evidence currently available:
+- earlier promoted single-variable `edge2` candidate reached `798750`;
+- current integrated mainline reached user-reported `821918`.
+- No fresh formal-round local score proxy was used for this promotion.
+- Visible-data validation remains only a guardrail for obvious correctness or runtime regressions, not a ranker for close online variants.
+
+### Result
+
+- The current promoted mainline is materially better than the previously recorded `793895` line and also clearly above the earlier isolated `edge2` online result.
+- The exact contribution split is not isolated:
+- part of the gain is very likely from `edge_grid_scale = 2`;
+- the remaining gain may come from the convex cache bypass, adaptive interior seed probing, output fast path, or interaction effects among them.
+
+### Risks / Open Questions
+
+- This promotion is evidence-based but not fully attribution-clean because multiple changes landed in the same online-improving snapshot.
+- `cell_grid_scale = 3`, `interior_seed_count = 5`, and fast input are still open follow-up directions.
+- Any further change should preserve the current mainline in version control so the `821918` line remains recoverable.
+
+### Next Decision
+
+- Treat the current `Solution.cpp` as the new anchor version.
+- Commit and push this exact line first.
+- Continue the next experiment cycle from this anchor, with fast input and carefully isolated parameter combinations as the preferred low-risk directions.
