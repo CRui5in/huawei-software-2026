@@ -3140,3 +3140,67 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep the branch on the `28fd087` line rather than the merged-convex-part routing branch.
 - Future work should focus on improving the existing exact path or the conservative hull fallback without using convex-part merging as a correctness-critical admission step.
+
+## 2026-04-10 / formal-round one-side-convex exact-path expansion
+
+### Goal
+
+- Continue optimizing on the `28fd087` line without introducing a new correctness-critical approximation or merge rule.
+- Exploit the exact cases where one polygon is already convex.
+
+### Observation
+
+- The current exact non-convex path still triangulates both polygons before building triangle-pair Minkowski cells.
+- That is unnecessarily expensive when only one polygon is non-convex:
+- if `A` is convex and `B` is triangulated, then the exact overlap region can be built from `A - tri(B_i)`;
+- symmetrically, if `B` is convex, it is enough to build `tri(A_i) - B`.
+- This is an exact algebraic decomposition, not a heuristic merge.
+
+### Method
+
+- Added exact helpers for:
+- convex polygon minus triangle;
+- triangle minus convex polygon.
+- Updated `GeneralSolver::build`:
+- if exactly one side is convex, keep that side intact and triangulate only the non-convex side;
+- only fall back to full triangle-pair construction when both sides are non-convex.
+- Updated the routing proxy in `chooseApproxPlan` to reflect the reduced exact workload:
+- when one side is convex, use an effective triangle count of `1` for that side in the dispatch estimate.
+
+### Why This Is Safer Than The Rejected Directions
+
+- No new overlap oracle is introduced.
+- No new convex-part merge admission rule is introduced.
+- The exact path remains exact; only its decomposition changes when one side is already known to be convex.
+
+### Experiment Summary
+
+- Visible regression sweep remained fully correct on `practice_1` through `practice_7`:
+- all `10000 / 10000`.
+- Local exact-build probe on `practice_3`:
+- previous `28fd087` line:
+- best build time about `125707 us`;
+- tail average about `128199 us`.
+- current one-side-convex exact build:
+- best build time about `11607 us`;
+- tail average about `12201 us`.
+- Synthetic one-convex stress probe:
+- previous `28fd087` line:
+- `chooseApproxPlan` routed to hull fallback;
+- exact build time about `30 ms`.
+- current one-side-convex exact build:
+- routed to the exact path;
+- exact build time about `0.055 ms`.
+
+### Result
+
+- This change directly reduces exact preprocessing cost on one-convex cases by about an order of magnitude on the visible `practice_3` build probe.
+- It also safely expands the exact-admission region on large one-convex cases that were previously rejected only because the routing estimate assumed both sides had to be fully triangulated.
+
+### Next Decision
+
+- Keep this one-side-convex exact-path optimization in the active candidate.
+- If hidden-score feedback is positive, the next step should keep the same standard:
+- only exact decomposition improvements;
+- no lightweight correctness oracle;
+- no aggressive convex-part merging.

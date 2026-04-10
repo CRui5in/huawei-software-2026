@@ -452,6 +452,52 @@ static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb)
     return res;
 }
 
+static PolyCell convexTriMinkowskiCell(const vector<Pt>& poly, const array<Pt, 3>& tri) {
+    vector<Pt> pts;
+    pts.reserve(poly.size() * 3);
+    for (const auto& a : poly) {
+        for (int j = 0; j < 3; ++j) pts.push_back(a - tri[j]);
+    }
+
+    vector<Pt> hull = convexHull(std::move(pts));
+    PolyCell res;
+    if (hull.size() >= 3) {
+        ld a2 = polygonArea2(hull);
+        if (fast_abs(a2) > sep_eps) {
+            if (a2 < 0) std::reverse(hull.begin(), hull.end());
+            rotateToCanonicalStart(hull);
+            res.box = boxOf(hull);
+            res.area = fast_abs(a2) * 0.5;
+            res.p = std::move(hull);
+            buildHalfPlanes(res);
+        }
+    }
+    return res;
+}
+
+static PolyCell triConvexMinkowskiCell(const array<Pt, 3>& tri, const vector<Pt>& poly) {
+    vector<Pt> pts;
+    pts.reserve(poly.size() * 3);
+    for (int i = 0; i < 3; ++i) {
+        for (const auto& b : poly) pts.push_back(tri[i] - b);
+    }
+
+    vector<Pt> hull = convexHull(std::move(pts));
+    PolyCell res;
+    if (hull.size() >= 3) {
+        ld a2 = polygonArea2(hull);
+        if (fast_abs(a2) > sep_eps) {
+            if (a2 < 0) std::reverse(hull.begin(), hull.end());
+            rotateToCanonicalStart(hull);
+            res.box = boxOf(hull);
+            res.area = fast_abs(a2) * 0.5;
+            res.p = std::move(hull);
+            buildHalfPlanes(res);
+        }
+    }
+    return res;
+}
+
 static bool cellEquivalent(const PolyCell& a, const PolyCell& b) {
     if (a.p.size() != b.p.size()) return false;
     if (fast_abs(a.area - b.area) > sep_eps) return false;
@@ -1257,15 +1303,33 @@ struct GeneralSolver {
     }
 
     void build(const vector<Pt>& A, const vector<Pt>& B) {
-        auto trisA = triangulateEarClipping(A);
-        auto trisB = triangulateEarClipping(B);
-
         vector<PolyCell> raw;
-        raw.reserve(trisA.size() * trisB.size());
-        for (const auto& ta : trisA) {
+        bool convexA = isConvexCCW(A);
+        bool convexB = isConvexCCW(B);
+
+        if (convexA && !convexB) {
+            auto trisB = triangulateEarClipping(B);
+            raw.reserve(trisB.size());
             for (const auto& tb : trisB) {
-                PolyCell cell = triMinkowskiCell(ta, tb);
+                PolyCell cell = convexTriMinkowskiCell(A, tb);
                 if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
+            }
+        } else if (!convexA && convexB) {
+            auto trisA = triangulateEarClipping(A);
+            raw.reserve(trisA.size());
+            for (const auto& ta : trisA) {
+                PolyCell cell = triConvexMinkowskiCell(ta, B);
+                if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
+            }
+        } else {
+            auto trisA = triangulateEarClipping(A);
+            auto trisB = triangulateEarClipping(B);
+            raw.reserve(trisA.size() * trisB.size());
+            for (const auto& ta : trisA) {
+                for (const auto& tb : trisB) {
+                    PolyCell cell = triMinkowskiCell(ta, tb);
+                    if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
+                }
             }
         }
 
@@ -1526,10 +1590,13 @@ struct Solver {
         ApproxPlan plan;
         long long nA = (long long)A.size();
         long long nB = (long long)B.size();
-        long long triA = std::max<long long>(1, nA - 2);
-        long long triB = std::max<long long>(1, nB - 2);
+        bool convexA = isConvexCCW(A);
+        bool convexB = isConvexCCW(B);
+        long long triA = convexA ? 1 : std::max<long long>(1, nA - 2);
+        long long triB = convexB ? 1 : std::max<long long>(1, nB - 2);
         long long triProduct = triA * triB;
-        long long vertexProduct = nA * nB;
+        long long vertexProduct = convexA && !convexB ? nA * triB :
+                                  (!convexA && convexB ? nB * triA : nA * nB);
 
         if (triProduct <= 9000 && vertexProduct <= 12000) return plan;
 
