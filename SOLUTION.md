@@ -3830,3 +3830,38 @@ If exact metrics are available, record them in plain language, for example:
 - runtime changes that keep the current hull query geometry exactly intact;
 - general-path preprocessing/query optimizations that preserve answer vectors on checked outputs;
 - only much later, if justified by stronger evidence, a hull-path shortening experiment with an explicit correctness and quality argument.
+
+## 2026-04-11 / formal-round roll back one-side-convex exact-build restore after 846491
+
+### Hidden Feedback
+
+- User reported that the restored one-side-convex exact-build line dropped to `846491`.
+- That puts it below the earlier `866246` fast-input anchor, so the gain was not stable enough to keep as the mainline.
+
+### Diagnosis
+
+- The restoration had looked attractive locally because it preserved visible answer lines and sharply reduced preprocessing on checked mixed convex/non-convex files.
+- Hidden scoring now shows that this exact-build change still altered the effective behavior enough to lose score overall, even without reintroducing the previously rejected routing expansion.
+- The safest interpretation is:
+- the `866246` line remains the last clearly stronger anchor;
+- one-side-convex exact decomposition should now be treated as unproven or net-negative on the current formal hidden set.
+
+### Result
+
+- Restore `Solution.cpp` to the `866246`-equivalent line represented by commit `361605e`.
+- Keep the notebook history of the later experiments, but do not keep the one-side-convex exact-build restore in the active submission code.
+
+### New Mainline
+
+- Active code anchor:
+- fast input;
+- `edge_grid_scale = 2`;
+- `cell_grid_scale = 2`;
+- `interior_seed_count = 9`;
+- `bvh_leaf_size = 8`;
+- no one-side-convex exact-build restore;
+- no hull-SAT fallback.
+
+### Next Decision
+
+- Merge the rollback state into `master` so the repository mainline matches the strongest currently trusted formal-round candidate.
