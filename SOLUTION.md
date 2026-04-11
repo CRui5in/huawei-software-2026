@@ -3529,3 +3529,57 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep the `getchar_unlocked`-based input path as the next candidate above the 821918 anchor.
 - Commit it separately so the anchor remains easy to recover if online feedback disagrees.
+
+### Online Follow-up
+
+- On `2026-04-11`, user reported that this fast-input mainline improved further online to `866246`.
+- That confirms the fast-input change was not just a local timing artifact on the checked visible files.
+
+## 2026-04-11 / formal-round fast-input plus cell-grid-scale-3 combination
+
+### Goal
+
+- Re-test the previously positive `cell_grid_scale = 3` direction on top of the now-online-validated fast-input mainline.
+
+### Current Understanding
+
+- Earlier single-variable online evidence favored `edge_grid_scale = 2` most strongly, with `cell_grid_scale = 3` as the second-best positive signal.
+- At that earlier time, the `edge2 + cell3` combination had not shown a strong local additive win, but that was before the later 821918 and 866246 mainline changes.
+- Since the fast-input line is now confirmed online-positive, revisiting `cell_grid_scale = 3` on this newer base is justified.
+
+### Method
+
+- Changed only the default `HUAWEI_CELL_GRID_SCALE` from `2` to `3`.
+- Left the fast-input parser, `edge_grid_scale = 2`, adaptive seed probing, convex cache bypass, and zero-vector output fast path unchanged.
+
+### Experiment Summary
+
+- Linux_new runner validation was rerun on:
+- `practice_1`
+- `practice_3`
+- `practice_7`
+- All three passed with interactor exit status `0`.
+- Compared against the fast-input baseline outputs, the answer lines stayed identical; only the runner's final timing/score line changed.
+- Observed solve-time lines stayed at least as good as the fast-input baseline:
+- `practice_1`: `2 ms -> 1 ms`
+- `practice_3`: `3 ms -> 3 ms`
+- `practice_7`: `2 ms -> 2 ms`
+- Preprocessing remained in the same band:
+- `practice_1`: `0 ms -> 0 ms`
+- `practice_3`: `123 ms -> 124 ms`
+- `practice_7`: `10 ms -> 9 ms`
+
+### Result
+
+- `cell_grid_scale = 3` remains viable on top of the fast-input mainline.
+- The visible checks did not show answer drift and the timing direction stayed neutral-to-positive.
+
+### Risks / Open Questions
+
+- This is still local evidence only; the combination has not yet been confirmed by a new online submission.
+- The earlier notebook already noted that additive wins were not guaranteed, so the online result is still the real decision point.
+
+### Next Decision
+
+- Promote `cell_grid_scale = 3` into the current candidate line above the user-reported `866246` base.
+- If the next online result improves again, this combination becomes the new anchor; otherwise, revert only this one parameter and keep fast input.

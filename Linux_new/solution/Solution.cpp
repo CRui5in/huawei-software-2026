@@ -72,7 +72,7 @@ static constexpr ld bound_eps = 5e-10;
 #endif
 
 #ifndef HUAWEI_CELL_GRID_SCALE
-#define HUAWEI_CELL_GRID_SCALE 2
+#define HUAWEI_CELL_GRID_SCALE 3
 #endif
 #ifndef HUAWEI_CELL_GRID_BIAS
 #define HUAWEI_CELL_GRID_BIAS 1
