@@ -3583,3 +3583,101 @@ If exact metrics are available, record them in plain language, for example:
 
 - Promote `cell_grid_scale = 3` into the current candidate line above the user-reported `866246` base.
 - If the next online result improves again, this combination becomes the new anchor; otherwise, revert only this one parameter and keep fast input.
+
+### Online Follow-up
+
+- User reported that the `fast-input + cell_grid_scale = 3` submission dropped from the `866246` anchor to `851071`.
+- Conclusion: on the newer mainline, `cell_grid_scale = 3` is not additive and should be treated as rejected for now.
+
+## 2026-04-11 / formal-round revert cell-grid-scale-3 and retry seed-count-5
+
+### Goal
+
+- Return to the online-proven `866246` fast-input anchor and test the next-lowest-risk single variable above it.
+
+### Current Understanding
+
+- `cell_grid_scale = 3` is now ruled out on top of the fast-input mainline by online evidence, even though it looked neutral-to-positive locally.
+- That makes `interior_seed_count = 5` the next reasonable small-step candidate:
+- it was previously a weak positive in older online A/B;
+- it only changes boundary-seed probing density inside interior buckets;
+- it does not alter routing or core geometry construction.
+
+### Method
+
+- Reverted `HUAWEI_CELL_GRID_SCALE` from `3` back to `2`.
+- Changed only `HUAWEI_INTERIOR_SEED_COUNT` from `9` to `5`.
+- Kept fast input, `edge_grid_scale = 2`, adaptive seed ordering, convex SAT cache bypass, and zero-vector fast output unchanged.
+
+### Expected Impact
+
+- Preserve the now-confirmed `866246` base behavior while reducing a small amount of query-side nearest-boundary seeding work in interior buckets.
+- Because the prior online signal for `seed5` was weaker than for `edge2` or `cell3`, the expected gain is modest and must be judged online rather than inferred from local timings alone.
+
+### Next Decision
+
+- Validate this reverted-and-seed5 candidate locally against the visible Linux_new runner.
+- If visible answers remain aligned with the fast-input anchor, submit it as the next controlled online test.
+
+### Local Follow-up
+
+- Local validation on the reverted-cell3 plus `seed5` candidate kept answer lines aligned with the `866246` fast-input anchor, but the timing direction was not convincing:
+- `practice_1`: solve line stayed good at `1 ms`;
+- `practice_3`: preprocessing worsened from `123 ms` to `142 ms`;
+- `practice_7`: solve line worsened from `2 ms` to `6 ms`.
+- Conclusion: `seed5` is not a good next submission candidate above `866246` and should be treated as rejected on this newer base unless future evidence says otherwise.
+
+## 2026-04-11 / formal-round BVH leaf-size retune above 866246
+
+### Goal
+
+- Continue from the `866246` fast-input anchor with a still semantics-preserving query-structure tweak after rejecting `cell3` online and `seed5` locally.
+
+### Current Understanding
+
+- The current non-convex and hull query paths both use the same segment BVH with leaf size `8`.
+- Earlier visible timings suggest the remaining room is mostly query-side, so a smaller leaf may reduce per-query brute-force segment checks at the cost of a slightly deeper tree.
+
+### Method
+
+- Reverted `interior_seed_count` back to `9` to restore the `866246` anchor behavior.
+- Changed only `HUAWEI_BVH_LEAF_SIZE` from `8` to `4`.
+- Left fast input, `edge_grid_scale = 2`, `cell_grid_scale = 2`, adaptive seed ordering, convex SAT cache bypass, and zero-vector fast output unchanged.
+
+### Expected Impact
+
+- If the visible and hidden workloads are still query-heavy, smaller BVH leaves may reduce nearest-boundary work enough to help.
+- If tree traversal overhead dominates instead, this will regress and should be reverted quickly.
+
+### Local Follow-up
+
+- `leaf = 4`:
+- visible answers stayed aligned with the fast-input anchor, but timing regressed broadly.
+- observed lines:
+- `practice_1`: solve `2 ms -> 3 ms`
+- `practice_3`: preprocess `123 ms -> 137 ms`, solve `3 ms -> 4 ms`
+- `practice_7`: preprocess `10 ms -> 11 ms`, solve `2 ms -> 3 ms`
+- conclusion: reject `leaf = 4`.
+
+- `leaf = 12`:
+- visible answers again stayed aligned with the fast-input anchor.
+- observed lines:
+- `practice_1`: solve `2 ms -> 2 ms`
+- `practice_3`: preprocess `123 ms -> 145 ms`, solve `3 ms -> 3 ms`
+- `practice_7`: preprocess `10 ms -> 10 ms`, solve `2 ms -> 3 ms`
+- conclusion: also not attractive enough to submit.
+
+### Result
+
+- After the online rejection of `cell_grid_scale = 3`, neither `seed5` nor the `BVH leaf-size` retunes produced a convincing next candidate above the `866246` fast-input anchor.
+- The best known practical line therefore remains the `866246`-equivalent parameter set:
+- `edge_grid_scale = 2`
+- `cell_grid_scale = 2`
+- `interior_seed_count = 9`
+- `bvh_leaf_size = 8`
+- interactive-safe fast input enabled
+
+### Next Decision
+
+- Keep the codebase on the `866246`-equivalent line.
+- Future work should move to a different class of optimization instead of continuing to sweep nearby small query-structure parameters.
