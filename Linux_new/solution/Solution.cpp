@@ -304,7 +304,9 @@ static inline Box mergeBox(const Box& a, const Box& b) {
 
 static ld polygonArea2(const vector<Pt>& p) {
     ld s = 0; int n = (int)p.size();
-    for (int i = 0; i < n; ++i) s += cross(p[i], p[(i + 1) % n]);
+    if (n < 2) return 0;
+    for (int i = 0; i + 1 < n; ++i) s += cross(p[i], p[i + 1]);
+    s += cross(p[n - 1], p[0]);
     return s;
 }
 
@@ -341,7 +343,9 @@ static bool isConvexCCW(const vector<Pt>& p) {
     if (n < 3) return false;
     ld s = 0;
     for (int i = 0; i < n; ++i) {
-        ld c = cross(p[i], p[(i + 1) % n], p[(i + 2) % n]);
+        int i1 = i + 1 < n ? i + 1 : i + 1 - n;
+        int i2 = i + 2 < n ? i + 2 : i + 2 - n;
+        ld c = cross(p[i], p[i1], p[i2]);
         if (fast_abs(c) <= sep_eps) continue;
         if (s == 0) s = c;
         else if (c * s < 0) return false;
@@ -354,7 +358,9 @@ static int countReflexVertices(const vector<Pt>& poly) {
     if (n < 3) return 0;
     int cnt = 0;
     for (int i = 0; i < n; ++i) {
-        if (cross(poly[(i - 1 + n) % n], poly[i], poly[(i + 1) % n]) < -sep_eps) ++cnt;
+        int prv = i > 0 ? i - 1 : n - 1;
+        int nxt = i + 1 < n ? i + 1 : 0;
+        if (cross(poly[prv], poly[i], poly[nxt]) < -sep_eps) ++cnt;
     }
     return cnt;
 }
@@ -395,9 +401,9 @@ static vector<Pt> normalizeConvexPolygon(vector<Pt> poly) {
         out.reserve(poly.size());
         int n = (int)poly.size();
         for (int i = 0; i < n; ++i) {
-            const Pt& prv = poly[(i - 1 + n) % n];
+            const Pt& prv = poly[i > 0 ? i - 1 : n - 1];
             const Pt& cur = poly[i];
-            const Pt& nxt = poly[(i + 1) % n];
+            const Pt& nxt = poly[i + 1 < n ? i + 1 : 0];
             if (samePt(cur, prv)) {
                 changed = true;
                 continue;
@@ -600,7 +606,8 @@ static void buildHalfPlanes(PolyCell& c) {
     int n = (int)c.p.size();
     c.hp.resize(n);
     for (int i = 0; i < n; ++i) {
-        Pt a = c.p[i], b = c.p[(i + 1) % n], e = b - a;
+        int nxt = i + 1 < n ? i + 1 : 0;
+        Pt a = c.p[i], b = c.p[nxt], e = b - a;
         ld len = std::sqrt(std::max<ld>(0, norm2(e)));
         Pt out = (len <= dedup_eps ? Pt{0, 0} : Pt{e.y / len, -e.x / len});
         c.hp[i] = {out, dot(out, a)};
@@ -710,8 +717,9 @@ static CellSignature buildCellSignature(const PolyCell& cell) {
     sig.miny = quantizeSignature(cell.box.miny); sig.maxy = quantizeSignature(cell.box.maxy);
 
     std::uint64_t edgeHash = 1469598103934665603ull;
-    for (size_t i = 0; i < cell.p.size(); ++i) {
-        Pt e = cell.p[(i + 1) % cell.p.size()] - cell.p[i];
+    size_t csz = cell.p.size();
+    for (size_t i = 0; i < csz; ++i) {
+        Pt e = cell.p[i + 1 < csz ? i + 1 : 0] - cell.p[i];
         std::uint64_t dx = (std::uint64_t)quantizeSignature(e.x);
         std::uint64_t dy = (std::uint64_t)quantizeSignature(e.y);
         edgeHash ^= dx + 0x9e3779b97f4a7c15ull + (edgeHash << 6) + (edgeHash >> 2);
@@ -1690,7 +1698,7 @@ public:
         if (table.empty()) return false;
         std::uint64_t kx, ky;
         std::memcpy(&kx, &x, 8); std::memcpy(&ky, &y, 8);
-        size_t idx = (kx ^ (ky << 1) ^ (ky >> 1)) & mask;
+        size_t idx = ((kx * 0x9e3779b97f4a7c15ull) ^ (ky * 0x517cc1b727220a95ull)) & mask;
         while (table[idx].full) {
             if (table[idx].kx == kx && table[idx].ky == ky) {
                 out = table[idx].v;
@@ -1705,7 +1713,7 @@ public:
         if (table.empty()) return;
         std::uint64_t kx, ky;
         std::memcpy(&kx, &x, 8); std::memcpy(&ky, &y, 8);
-        size_t idx = (kx ^ (ky << 1) ^ (ky >> 1)) & mask;
+        size_t idx = ((kx * 0x9e3779b97f4a7c15ull) ^ (ky * 0x517cc1b727220a95ull)) & mask;
         while (table[idx].full) {
             if (table[idx].kx == kx && table[idx].ky == ky) return;
             idx = (idx + 1) & mask;
