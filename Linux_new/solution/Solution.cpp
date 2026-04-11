@@ -1463,64 +1463,16 @@ struct GeneralSolver {
         return bestp - q;
     }
 
-    static PolyCell polyToCell(vector<Pt> poly) {
-        PolyCell cell;
-        if (poly.size() < 3) return cell;
-        ld a2 = polygonArea2(poly);
-        if (fast_abs(a2) <= sep_eps) return cell;
-        if (a2 < 0) std::reverse(poly.begin(), poly.end());
-        rotateToCanonicalStart(poly);
-        cell.p = std::move(poly);
-        cell.box = boxOf(cell.p);
-        cell.area = fast_abs(polygonArea2(cell.p)) * 0.5;
-        buildHalfPlanes(cell);
-        return cell;
-    }
-
     void build(const vector<Pt>& A, const vector<Pt>& B) {
-        bool aConvex = isConvexCCW(A);
-        bool bConvex = isConvexCCW(B);
+        auto trisA = triangulateEarClipping(A);
+        auto trisB = triangulateEarClipping(B);
 
         vector<PolyCell> raw;
-
-        if (aConvex || bConvex) {
-            // One-side-convex: only triangulate the non-convex side.
-            // Cell count drops from O(|A|*|B|) to O(non-convex vertices).
-            if (aConvex) {
-                auto trisB = triangulateEarClipping(B);
-                raw.reserve(trisB.size());
-                for (const auto& tri : trisB) {
-                    vector<Pt> negTri = {{-tri[0].x, -tri[0].y},
-                                         {-tri[1].x, -tri[1].y},
-                                         {-tri[2].x, -tri[2].y}};
-                    PolyCell cell = polyToCell(convexMinkowskiSum(A, negTri));
-                    if (cell.p.size() >= 3 && cell.area > sep_eps)
-                        raw.push_back(std::move(cell));
-                }
-            } else {
-                auto trisA = triangulateEarClipping(A);
-                raw.reserve(trisA.size());
-                vector<Pt> negB(B.size());
-                for (size_t i = 0; i < B.size(); ++i)
-                    negB[i] = {-B[i].x, -B[i].y};
-                for (const auto& tri : trisA) {
-                    vector<Pt> triVec = {tri[0], tri[1], tri[2]};
-                    PolyCell cell = polyToCell(convexMinkowskiSum(triVec, negB));
-                    if (cell.p.size() >= 3 && cell.area > sep_eps)
-                        raw.push_back(std::move(cell));
-                }
-            }
-        } else {
-            // Both non-convex: full tri*tri path
-            auto trisA = triangulateEarClipping(A);
-            auto trisB = triangulateEarClipping(B);
-            raw.reserve(trisA.size() * trisB.size());
-            for (const auto& ta : trisA) {
-                for (const auto& tb : trisB) {
-                    PolyCell cell = triMinkowskiCell(ta, tb);
-                    if (cell.p.size() >= 3 && cell.area > sep_eps)
-                        raw.push_back(std::move(cell));
-                }
+        raw.reserve(trisA.size() * trisB.size());
+        for (const auto& ta : trisA) {
+            for (const auto& tb : trisB) {
+                PolyCell cell = triMinkowskiCell(ta, tb);
+                if (cell.p.size() >= 3 && cell.area > sep_eps) raw.push_back(std::move(cell));
             }
         }
 
@@ -1870,21 +1822,6 @@ struct Solver {
             satConvex.configure(0, 5e-6);
             satConvex.build(A, B);
             return;
-        }
-
-        // One-side-convex: cell count = tris of non-convex side only,
-        // so we can use exact path for much larger inputs.
-        bool aConvex = isConvexCCW(A);
-        bool bConvex = isConvexCCW(B);
-        if (aConvex || bConvex) {
-            long long nonConvexN = aConvex ? (long long)B.size() : (long long)A.size();
-            long long effectiveTris = std::max<long long>(1, nonConvexN - 2);
-            if (effectiveTris <= 500) {
-                if (enable_stderr_diag)
-                    cerr << "[diag] route=exact-one-side-convex effectiveTris=" << effectiveTris << '\n';
-                general.build(A, B);
-                return;
-            }
         }
 
         ApproxPlan approxPlan = chooseApproxPlan(A, B);
