@@ -3681,3 +3681,61 @@ If exact metrics are available, record them in plain language, for example:
 
 - Keep the codebase on the `866246`-equivalent line.
 - Future work should move to a different class of optimization instead of continuing to sweep nearby small query-structure parameters.
+
+## 2026-04-11 / formal-round restore one-side-convex exact build on top of 866246
+
+### Goal
+
+- Try a different optimization class above the `866246` fast-input anchor after nearby query-structure parameter sweeps stopped helping.
+- Specifically, restore the exact one-side-convex build optimization without reintroducing the previously rejected routing expansion.
+
+### Current Understanding
+
+- The old notebook already separated two ideas that had once been bundled together:
+- one-side-convex exact cell construction;
+- one-side-convex routing expansion in `chooseApproxPlan`.
+- Hidden feedback had rejected the routing expansion, not the build optimization itself.
+- The current `866246` line no longer contained the one-side-convex exact-build shortcut in `GeneralSolver::build`; both polygons were always triangulated again.
+
+### Method
+
+- Restored `convexTriMinkowskiCell` and `triConvexMinkowskiCell`.
+- Updated `GeneralSolver::build` so:
+- if `A` is convex and `B` is not, keep `A` intact and triangulate only `B`;
+- if `B` is convex and `A` is not, keep `B` intact and triangulate only `A`;
+- otherwise keep the existing triangle-pair path.
+- Left `chooseApproxPlan` unchanged, so the mainline still uses the same conservative shape-aware routing that produced the `866246` anchor.
+- Left fast input, `edge_grid_scale = 2`, `cell_grid_scale = 2`, `interior_seed_count = 9`, and `bvh_leaf_size = 8` unchanged.
+
+### Experiment Summary
+
+- Linux_new runner validation was rerun on:
+- `practice_1`
+- `practice_3`
+- `practice_7`
+- `tmp_stress_256.in`
+- All four completed with interactor exit status `0`.
+- Compared against the `866246`-equivalent fast-input baseline outputs, the checked visible files kept identical answer lines; only the runner's final timing/score line changed.
+- Observed line changes on the visible files were:
+- `practice_1`: preprocess `0 ms -> 0 ms`, solve `2 ms -> 2 ms`
+- `practice_3`: preprocess `123 ms -> 13 ms`, solve `3 ms -> 5 ms`
+- `practice_7`: preprocess `10 ms -> 1 ms`, solve `2 ms -> 2 ms`
+- The custom `tmp_stress_256.in` probe also completed successfully with preprocess `0 ms` and solve `4 ms`.
+
+### Result
+
+- This restore is materially stronger than the nearby parameter sweeps:
+- visible answers stayed aligned with the `866246` anchor;
+- mixed-case preprocessing dropped by about an order of magnitude on at least one checked file;
+- no routing broadening was reintroduced.
+- The tradeoff on the checked visible files is favorable overall because the preprocessing reduction dominates the small query-side slowdown seen on `practice_3`.
+
+### Risks / Open Questions
+
+- The custom `tmp_stress_256.in` probe passed, but no exact anchor output for that probe was rechecked in this round, so the strongest answer-alignment evidence is still from `practice_1/3/7`.
+- Hidden data may weight route families differently from the visible files, so online confirmation is still required.
+
+### Next Decision
+
+- Promote this restored one-side-convex exact-build optimization as the next candidate above the `866246` fast-input anchor.
+- If online feedback is positive, this becomes the new mainline anchor for further work.
