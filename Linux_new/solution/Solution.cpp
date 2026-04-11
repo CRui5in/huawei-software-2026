@@ -607,77 +607,31 @@ static void buildHalfPlanes(PolyCell& c) {
     }
 }
 
-// 核心优化 1：O(n+m) 边向量旋转合并生成两个三角形的闵氏差凸壳，无排序
+// 核心优化 1：零内存分配。纯栈上 $3 \times 3 = 9$ 点极角排序生成闵氏差凸壳
 static PolyCell triMinkowskiCell(const array<Pt, 3>& ta, const array<Pt, 3>& tb) {
-    // Compute Minkowski difference A - B = A + (-B) for two triangles.
-    // Both are convex with 3 vertices; result has at most 6 vertices.
-    // Use rotating-calipers edge merge: O(3+3) with zero sorting.
-
-    // Build CCW vertex arrays for A and negB, find bottom-left start index
-    Pt polyA[3], polyNB[3];
+    Pt pts[9];
+    int idx = 0;
     for (int i = 0; i < 3; ++i) {
-        polyA[i] = ta[i];
-        polyNB[i] = {-tb[i].x, -tb[i].y};
+        for (int j = 0; j < 3; ++j) pts[idx++] = ta[i] - tb[j];
     }
-
-    // Ensure CCW for polyA
-    if (cross(polyA[0], polyA[1], polyA[2]) < 0)
-        std::swap(polyA[1], polyA[2]);
-    // Ensure CCW for polyNB
-    if (cross(polyNB[0], polyNB[1], polyNB[2]) < 0)
-        std::swap(polyNB[1], polyNB[2]);
-
-    // Find bottom-left vertex (lexicographically smallest) as starting point
-    int sA = 0, sNB = 0;
-    for (int i = 1; i < 3; ++i) {
-        if (lexPt(polyA[i], polyA[sA])) sA = i;
-        if (lexPt(polyNB[i], polyNB[sNB])) sNB = i;
+    
+    std::sort(pts, pts + 9, [](const Pt& a, const Pt& b) { return lexPt(a, b); });
+    
+    Pt hull[18];
+    int k = 0;
+    for (int i = 0; i < 9; ++i) {
+        while (k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= sep_eps) k--;
+        hull[k++] = pts[i];
     }
-
-    // Build edge vectors starting from the bottom-left vertex
-    Pt edgeA[3], edgeNB[3];
-    for (int i = 0; i < 3; ++i) {
-        edgeA[i] = polyA[(sA + i + 1) % 3] - polyA[(sA + i) % 3];
-        edgeNB[i] = polyNB[(sNB + i + 1) % 3] - polyNB[(sNB + i) % 3];
+    for (int i = 7, t = k + 1; i >= 0; --i) {
+        while (k >= t && cross(hull[k - 2], hull[k - 1], pts[i]) <= sep_eps) k--;
+        hull[k++] = pts[i];
     }
-
-    // Merge edges by angle (cross product test) to build Minkowski sum
-    Pt result[6];
-    result[0] = polyA[sA] + polyNB[sNB];
-    int rk = 1, ia = 0, ib = 0;
-    while (ia < 3 || ib < 3) {
-        Pt step;
-        if (ib >= 3 || (ia < 3 && cross(edgeA[ia], edgeNB[ib]) > dedup_eps)) {
-            step = edgeA[ia++];
-        } else if (ia >= 3 || cross(edgeA[ia], edgeNB[ib]) < -dedup_eps) {
-            step = edgeNB[ib++];
-        } else {
-            step = edgeA[ia] + edgeNB[ib];
-            ++ia; ++ib;
-        }
-        Pt next = result[rk - 1] + step;
-        // Remove collinear points
-        if (rk >= 2 && fast_abs(cross(result[rk - 2], result[rk - 1], next)) <= dedup_eps) {
-            result[rk - 1] = next;
-        } else {
-            result[rk++] = next;
-        }
-    }
-    // Last point should close the polygon; remove it
-    if (rk > 1 && samePt(result[0], result[rk - 1])) --rk;
-    // Also check collinearity at the wrap-around
-    while (rk > 2 && fast_abs(cross(result[rk - 1], result[0], result[1])) <= dedup_eps) {
-        // remove result[0], shift
-        for (int i = 0; i + 1 < rk; ++i) result[i] = result[i + 1];
-        --rk;
-    }
-    while (rk > 2 && fast_abs(cross(result[rk - 2], result[rk - 1], result[0])) <= dedup_eps) {
-        --rk;
-    }
+    if (k > 0) k--;
 
     PolyCell res;
-    if (rk >= 3) {
-        res.p.assign(result, result + rk);
+    if (k >= 3) {
+        res.p.assign(hull, hull + k);
         ld a2 = polygonArea2(res.p);
         if (fast_abs(a2) > sep_eps) {
             if (a2 < 0) std::reverse(res.p.begin(), res.p.end());
