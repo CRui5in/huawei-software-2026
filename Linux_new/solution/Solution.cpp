@@ -749,8 +749,6 @@ static vector<PolyCell> dedupExactCells(vector<PolyCell> cells) {
 }
 
 static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
-    if (cells.size() <= 1) return cells;
-
     vector<int> ord(cells.size());
     std::iota(ord.begin(), ord.end(), 0);
     std::sort(ord.begin(), ord.end(), [&](int i, int j) {
@@ -758,69 +756,21 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
         return cells[i].p.size() > cells[j].p.size();
     });
 
-    // Build a uniform grid over the bounding box of all cells to accelerate
-    // containment checks: only test cell pairs that share a grid bucket.
-    Box allBox;
-    for (const auto& c : cells) {
-        allBox.add({c.box.minx, c.box.miny});
-        allBox.add({c.box.maxx, c.box.maxy});
-    }
-    int gn = std::max(1, (int)std::sqrt((ld)cells.size()) + 1);
-    ld gw = std::max<ld>(1e-6, allBox.maxx - allBox.minx);
-    ld gh = std::max<ld>(1e-6, allBox.maxy - allBox.miny);
-    ld gdx = gw / gn, gdy = gh / gn;
-    auto clampGX = [&](ld x) { return std::max(0, std::min((int)((x - allBox.minx) / gdx), gn - 1)); };
-    auto clampGY = [&](ld y) { return std::max(0, std::min((int)((y - allBox.miny) / gdy), gn - 1)); };
-
-    // Grid stores indices into keep[]
-    int totalBuckets = gn * gn;
-    vector<vector<int>> grid(totalBuckets);
-
     vector<PolyCell> keep; keep.reserve(cells.size());
     for (int id : ord) {
-        const Box& sb = cells[id].box;
-        int x0 = clampGX(sb.minx), x1 = clampGX(sb.maxx);
-        int y0 = clampGY(sb.miny), y1 = clampGY(sb.maxy);
-
-        // Collect unique candidate big-cell indices from overlapping buckets
         bool contained = false;
-        // Use a visited marker to avoid checking the same keep[] cell twice
-        // (a big cell may appear in multiple buckets). Use a generation counter.
-        static thread_local vector<int> visited;
-        static thread_local int visitGen = 0;
-        ++visitGen;
-        if ((int)visited.size() < (int)keep.size()) visited.resize(keep.size() + 64, 0);
+        for (const auto& big : keep) {
+            if (big.area + sep_eps < cells[id].area) continue;
+            if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
+            if (!cellContainedIn(cells[id], big)) continue;
 
-        for (int gy = y0; gy <= y1 && !contained; ++gy) {
-            for (int gx = x0; gx <= x1 && !contained; ++gx) {
-                for (int ki : grid[gy * gn + gx]) {
-                    if (visited[ki] == visitGen) continue;
-                    visited[ki] = visitGen;
-
-                    const PolyCell& big = keep[ki];
-                    if (big.area + sep_eps < cells[id].area) continue;
-                    if (!boxContains(big.box, sb, bound_eps)) continue;
-                    if (!cellContainedIn(cells[id], big)) continue;
-
-                    ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
-                    if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
-                        cellHasStrictVertexInside(cells[id], big)) {
-                        contained = true; break;
-                    }
-                }
+            ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
+            if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
+                cellHasStrictVertexInside(cells[id], big)) {
+                contained = true; break;
             }
         }
-        if (!contained) {
-            int keepIdx = (int)keep.size();
-            keep.push_back(std::move(cells[id]));
-            // Insert into grid buckets that the new cell's box covers
-            const Box& kb = keep.back().box;
-            int kx0 = clampGX(kb.minx), kx1 = clampGX(kb.maxx);
-            int ky0 = clampGY(kb.miny), ky1 = clampGY(kb.maxy);
-            for (int gy = ky0; gy <= ky1; ++gy)
-                for (int gx = kx0; gx <= kx1; ++gx)
-                    grid[gy * gn + gx].push_back(keepIdx);
-        }
+        if (!contained) keep.push_back(std::move(cells[id]));
     }
     return keep;
 }
