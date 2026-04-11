@@ -3739,3 +3739,58 @@ If exact metrics are available, record them in plain language, for example:
 
 - Promote this restored one-side-convex exact-build optimization as the next candidate above the `866246` fast-input anchor.
 - If online feedback is positive, this becomes the new mainline anchor for further work.
+
+## 2026-04-11 / formal-round switch hull fallback from convex-region BVH to SAT
+
+### Goal
+
+- Continue from the post-restore line with a single clean variable change after the one-side-convex exact-build optimization produced only a modest online gain.
+- Speed up the conservative hull fallback path without changing exact/general-path geometry.
+
+### Observation
+
+- The hull fallback currently replaces both original polygons with their convex hulls, so the query problem on that route is still convex-vs-convex.
+- The code already uses `ConvexSolver` for the native convex route and keeps that path exact under the current formal-round semantics.
+- The remaining hull implementation was still paying for:
+- convex Minkowski polygon construction;
+- boundary extraction;
+- BVH nearest-boundary queries.
+- None of those extra structures are needed if the hull route can be answered directly with the existing SAT overlap-depth solver.
+
+### Method
+
+- Replaced the hull fallback runtime object in `Solver` from `ConvexRegionSolver` to a second `ConvexSolver`.
+- Kept the same routing decisions, the same hull polygons from `chooseApproxPlan`, and the same `5e-6` safety margin.
+- Left the general exact path, one-side-convex exact build, query cache policy, and all output formatting unchanged.
+
+### Experiment Summary
+
+- Linux_new runner validation was rerun on:
+- `practice_1`
+- `practice_3`
+- `practice_7`
+- `tmp_stress_256.in`
+- All four completed with interactor exit status `0`.
+- Compared against the previous one-side-convex-restore outputs on `practice_1/3/7`, the visible answer lines stayed identical; only the runner's final local score/timing line changed.
+- Observed timing movement on the visible files:
+- `practice_1`: preprocess `0 ms -> 0 ms`, solve `2 ms -> 1 ms`
+- `practice_3`: preprocess `12 ms -> 12 ms`, solve `5 ms -> 3 ms`
+- `practice_7`: preprocess `0 ms -> 0 ms`, solve `2 ms -> 2 ms`
+- The custom `tmp_stress_256.in` probe also stayed valid with preprocess `0 ms` and solve `4 ms`.
+
+### Result
+
+- This is a cleaner runtime optimization than the recent parameter sweeps:
+- it targets a whole route family rather than a small constant;
+- it preserves visible answer lines on the checked files;
+- it improves query time on the checked hull-capable files without touching general-path boundary construction.
+
+### Risks / Open Questions
+
+- Online data may use hull fallback at a different frequency than the visible files, so the official score gain may still be smaller than the local timing reduction suggests.
+- The visible checks support output parity on the tested files, but online confirmation is still needed before treating this as a fully promoted anchor.
+
+### Next Decision
+
+- Submit this hull-SAT fallback candidate as the next single-variable runtime experiment above the post-restore line.
+- If online feedback is positive, continue from this version and then revisit whether the hull route still needs query caching.
