@@ -1788,7 +1788,7 @@ struct Solver {
     bool convexMode = false;
     bool hullMode = false;
     ConvexSolver satConvex;
-    ConvexSolver satHull;
+    ConvexRegionSolver hull;
     GeneralSolver general;
     mutable FastCache queryCache;
 
@@ -1884,9 +1884,8 @@ struct Solver {
         ApproxPlan approxPlan = chooseApproxPlan(A, B);
         if (approxPlan.useHull) {
             hullMode = true;
-            if (enable_stderr_diag) cerr << "[diag] build=hull-sat\n";
-            satHull.configure(0, 5e-6);
-            satHull.build(approxPlan.hullA, approxPlan.hullB);
+            if (enable_stderr_diag) cerr << "[diag] build=hull\n";
+            hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 5e-6);
             return;
         }
 
@@ -1906,7 +1905,7 @@ struct Solver {
         if (queryCache.lookup(q.x, q.y, cachedAns)) return cachedAns;
 
         Pt result;
-        if (hullMode) result = satHull.solve(q);
+        if (hullMode) result = hull.solve(q);
         else result = general.solve(q);
         queryCache.insert(q.x, q.y, result);
         return result;

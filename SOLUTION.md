@@ -3794,3 +3794,39 @@ If exact metrics are available, record them in plain language, for example:
 
 - Submit this hull-SAT fallback candidate as the next single-variable runtime experiment above the post-restore line.
 - If online feedback is positive, continue from this version and then revisit whether the hull route still needs query caching.
+
+## 2026-04-11 / formal-round reject hull-SAT fallback after hidden score drop
+
+### Hidden Feedback
+
+- User reported that the hull-SAT fallback candidate dropped online to `778159`.
+- This is not noise-level movement; it is a decisive regression relative to the post-restore line.
+
+### Diagnosis
+
+- The visible files had suggested that the change was a clean runtime optimization, but that conclusion was incomplete because the checked visible sets evidently did not stress the hull fallback route in the same way as hidden data.
+- The hull fallback route is not the same as the native convex route:
+- native convex cases still solve the original polygons;
+- hull fallback solves the convex-hull approximation and is already a quality-sensitive compromise under the formal-round scoring rule.
+- Replacing `ConvexRegionSolver` with `ConvexSolver` on that route therefore changed more than runtime:
+- `ConvexRegionSolver` returns the nearest point on the convex Minkowski boundary, which matches the shortest Euclidean correction inside the hull region;
+- `ConvexSolver` returns the minimum overlap depth along candidate SAT axes, which is not guaranteed to match the shortest Euclidean boundary vector on vertex-dominated hull cases.
+- That difference is acceptable or invisible on the checked visible files, but hidden data evidently contains enough hull-routed queries where the shorter hull-boundary vector matters to the score.
+
+### Result
+
+- Reject the hull-SAT fallback change.
+- Restore the codebase to the previous one-side-convex exact-build line with the older hull nearest-boundary solver intact.
+
+### New Constraint
+
+- Treat the hull fallback path as vector-quality-sensitive.
+- Future runtime experiments on that route must preserve the current nearest-boundary semantics instead of replacing them with SAT penetration depth or any other axis-only approximation.
+
+### Next Decision
+
+- Continue from the restored post-restore line rather than from the rejected hull-SAT branch.
+- Prefer the next experiments from one of these narrower classes:
+- runtime changes that keep the current hull query geometry exactly intact;
+- general-path preprocessing/query optimizations that preserve answer vectors on checked outputs;
+- only much later, if justified by stronger evidence, a hull-path shortening experiment with an explicit correctness and quality argument.
