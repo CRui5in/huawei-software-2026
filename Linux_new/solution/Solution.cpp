@@ -422,7 +422,6 @@ static vector<Pt> normalizeConvexPolygon(vector<Pt> poly) {
 }
 
 static vector<Pt> convexHull(vector<Pt> pts) {
-    pts = cleanPolygon(pts);
     std::sort(pts.begin(), pts.end(), [](const Pt& a, const Pt& b) { return lexPt(a, b); });
     pts.erase(std::unique(pts.begin(), pts.end(), [](const Pt& a, const Pt& b) { return samePt(a, b); }), pts.end());
     if (pts.size() <= 2) return pts;
