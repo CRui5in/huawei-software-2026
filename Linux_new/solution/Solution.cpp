@@ -749,8 +749,6 @@ static vector<PolyCell> dedupExactCells(vector<PolyCell> cells) {
 }
 
 static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
-    if (cells.size() <= 1) return cells;
-
     vector<int> ord(cells.size());
     std::iota(ord.begin(), ord.end(), 0);
     std::sort(ord.begin(), ord.end(), [&](int i, int j) {
@@ -758,61 +756,21 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
         return cells[i].p.size() > cells[j].p.size();
     });
 
-    Box allBox;
-    for (const auto& c : cells) {
-        allBox.add({c.box.minx, c.box.miny});
-        allBox.add({c.box.maxx, c.box.maxy});
-    }
-    int gridN = std::max(1, (int)std::sqrt((double)cells.size()) * 2);
-    ld gw = std::max<ld>(1e-6, allBox.maxx - allBox.minx);
-    ld gh = std::max<ld>(1e-6, allBox.maxy - allBox.miny);
-    ld gdx = gw / gridN, gdy = gh / gridN;
-    auto gclampX = [&](ld x) -> int { return std::max(0, std::min((int)((x - allBox.minx) / gdx), gridN - 1)); };
-    auto gclampY = [&](ld y) -> int { return std::max(0, std::min((int)((y - allBox.miny) / gdy), gridN - 1)); };
-    int totalBuckets = gridN * gridN;
-    vector<vector<int>> grid(totalBuckets);
-
     vector<PolyCell> keep; keep.reserve(cells.size());
-    vector<int> vstamp; vstamp.reserve(cells.size());
-    int curStamp = 0;
-
     for (int id : ord) {
-        ++curStamp;
-        int x0 = gclampX(cells[id].box.minx), x1 = gclampX(cells[id].box.maxx);
-        int y0 = gclampY(cells[id].box.miny), y1 = gclampY(cells[id].box.maxy);
-
         bool contained = false;
-        for (int gy = y0; gy <= y1 && !contained; ++gy) {
-            for (int gx = x0; gx <= x1 && !contained; ++gx) {
-                for (int kidx : grid[gy * gridN + gx]) {
-                    if (vstamp[kidx] == curStamp) continue;
-                    vstamp[kidx] = curStamp;
+        for (const auto& big : keep) {
+            if (big.area + sep_eps < cells[id].area) continue;
+            if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
+            if (!cellContainedIn(cells[id], big)) continue;
 
-                    const auto& big = keep[kidx];
-                    if (big.area + sep_eps < cells[id].area) continue;
-                    if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
-                    if (!cellContainedIn(cells[id], big)) continue;
-
-                    ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
-                    if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
-                        cellHasStrictVertexInside(cells[id], big)) {
-                        contained = true; break;
-                    }
-                }
+            ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
+            if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
+                cellHasStrictVertexInside(cells[id], big)) {
+                contained = true; break;
             }
         }
-
-        if (!contained) {
-            int kidx = (int)keep.size();
-            keep.push_back(std::move(cells[id]));
-            vstamp.push_back(0);
-
-            int kx0 = gclampX(keep.back().box.minx), kx1 = gclampX(keep.back().box.maxx);
-            int ky0 = gclampY(keep.back().box.miny), ky1 = gclampY(keep.back().box.maxy);
-            for (int ky = ky0; ky <= ky1; ++ky)
-                for (int kx = kx0; kx <= kx1; ++kx)
-                    grid[ky * gridN + kx].push_back(kidx);
-        }
+        if (!contained) keep.push_back(std::move(cells[id]));
     }
     return keep;
 }
@@ -1170,22 +1128,30 @@ struct GeneralSolver {
 
         size_t gridRefLimit = std::max<size_t>((size_t)edge_grid_ref_min, (size_t)E * (size_t)edge_grid_ref_factor);
         if (totalRefs <= gridRefLimit) {
-            vector<std::uint64_t> pairKeys;
-            pairKeys.reserve(std::max<size_t>(1024, totalRefs));
+            size_t htCap = 1;
+            while (htCap < totalRefs * 2 + 16) htCap <<= 1;
+            size_t htMask = htCap - 1;
+            vector<std::uint64_t> ht(htCap, ~(std::uint64_t)0);
+
+            auto htInsert = [&](std::uint64_t key) -> bool {
+                size_t idx = (key * 0x9e3779b97f4a7c15ull) & htMask;
+                while (true) {
+                    if (ht[idx] == key) return false;
+                    if (ht[idx] == ~(std::uint64_t)0) { ht[idx] = key; return true; }
+                    idx = (idx + 1) & htMask;
+                }
+            };
 
             for (const auto& bucket : edgeGrid.buckets) {
                 int m = (int)bucket.size();
                 for (int ii = 0; ii < m; ++ii) {
                     for (int jj = ii + 1; jj < m; ++jj) {
                         int a = std::min(bucket[ii], bucket[jj]), b = std::max(bucket[ii], bucket[jj]);
-                        pairKeys.push_back((std::uint64_t)(std::uint32_t)a << 32 | (std::uint32_t)b);
+                        std::uint64_t key = (std::uint64_t)(std::uint32_t)a << 32 | (std::uint32_t)b;
+                        if (htInsert(key)) processPair(a, b);
                     }
                 }
             }
-
-            std::sort(pairKeys.begin(), pairKeys.end());
-            pairKeys.erase(std::unique(pairKeys.begin(), pairKeys.end()), pairKeys.end());
-            for (std::uint64_t key : pairKeys) processPair((int)(key >> 32), (int)(key & 0xffffffffu));
             usedGrid = true;
         }
 
