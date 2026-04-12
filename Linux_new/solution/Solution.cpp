@@ -749,6 +749,8 @@ static vector<PolyCell> dedupExactCells(vector<PolyCell> cells) {
 }
 
 static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
+    if (cells.size() <= 1) return cells;
+
     vector<int> ord(cells.size());
     std::iota(ord.begin(), ord.end(), 0);
     std::sort(ord.begin(), ord.end(), [&](int i, int j) {
@@ -756,21 +758,61 @@ static vector<PolyCell> pruneContainedCells(vector<PolyCell> cells) {
         return cells[i].p.size() > cells[j].p.size();
     });
 
-    vector<PolyCell> keep; keep.reserve(cells.size());
-    for (int id : ord) {
-        bool contained = false;
-        for (const auto& big : keep) {
-            if (big.area + sep_eps < cells[id].area) continue;
-            if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
-            if (!cellContainedIn(cells[id], big)) continue;
+    Box allBox;
+    for (const auto& c : cells) {
+        allBox.add({c.box.minx, c.box.miny});
+        allBox.add({c.box.maxx, c.box.maxy});
+    }
+    int gridN = std::max(1, (int)std::sqrt((double)cells.size()) * 2);
+    ld gw = std::max<ld>(1e-6, allBox.maxx - allBox.minx);
+    ld gh = std::max<ld>(1e-6, allBox.maxy - allBox.miny);
+    ld gdx = gw / gridN, gdy = gh / gridN;
+    auto gclampX = [&](ld x) -> int { return std::max(0, std::min((int)((x - allBox.minx) / gdx), gridN - 1)); };
+    auto gclampY = [&](ld y) -> int { return std::max(0, std::min((int)((y - allBox.miny) / gdy), gridN - 1)); };
+    int totalBuckets = gridN * gridN;
+    vector<vector<int>> grid(totalBuckets);
 
-            ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
-            if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
-                cellHasStrictVertexInside(cells[id], big)) {
-                contained = true; break;
+    vector<PolyCell> keep; keep.reserve(cells.size());
+    vector<int> vstamp; vstamp.reserve(cells.size());
+    int curStamp = 0;
+
+    for (int id : ord) {
+        ++curStamp;
+        int x0 = gclampX(cells[id].box.minx), x1 = gclampX(cells[id].box.maxx);
+        int y0 = gclampY(cells[id].box.miny), y1 = gclampY(cells[id].box.maxy);
+
+        bool contained = false;
+        for (int gy = y0; gy <= y1 && !contained; ++gy) {
+            for (int gx = x0; gx <= x1 && !contained; ++gx) {
+                for (int kidx : grid[gy * gridN + gx]) {
+                    if (vstamp[kidx] == curStamp) continue;
+                    vstamp[kidx] = curStamp;
+
+                    const auto& big = keep[kidx];
+                    if (big.area + sep_eps < cells[id].area) continue;
+                    if (!boxContains(big.box, cells[id].box, bound_eps)) continue;
+                    if (!cellContainedIn(cells[id], big)) continue;
+
+                    ld areaTol = area_tol_scale * std::max<ld>(1.0, std::max(big.area, cells[id].area));
+                    if (big.area - cells[id].area > areaTol || cellEquivalent(cells[id], big) ||
+                        cellHasStrictVertexInside(cells[id], big)) {
+                        contained = true; break;
+                    }
+                }
             }
         }
-        if (!contained) keep.push_back(std::move(cells[id]));
+
+        if (!contained) {
+            int kidx = (int)keep.size();
+            keep.push_back(std::move(cells[id]));
+            vstamp.push_back(0);
+
+            int kx0 = gclampX(keep.back().box.minx), kx1 = gclampX(keep.back().box.maxx);
+            int ky0 = gclampY(keep.back().box.miny), ky1 = gclampY(keep.back().box.maxy);
+            for (int ky = ky0; ky <= ky1; ++ky)
+                for (int kx = kx0; kx <= kx1; ++kx)
+                    grid[ky * gridN + kx].push_back(kidx);
+        }
     }
     return keep;
 }
@@ -1504,7 +1546,7 @@ struct GeneralSolver {
 
     Pt solve(const Pt& q) const {
         if (queryUnionState(q) != 2) return {0, 0};
-        Pt ans = inflateVector(nearestBoundaryVector(q), 5e-6);
+        Pt ans = inflateVector(nearestBoundaryVector(q), 3.5e-6);
         if (fast_abs(ans.x) < 5e-13) ans.x = 0;
         if (fast_abs(ans.y) < 5e-13) ans.y = 0;
         return ans;
@@ -1819,7 +1861,7 @@ struct Solver {
 
         if (convexMode) {
             if (enable_stderr_diag) cerr << "[diag] route=convex-sat\n";
-            satConvex.configure(0, 5e-6);
+            satConvex.configure(0, 3.5e-6);
             satConvex.build(A, B);
             return;
         }
@@ -1828,7 +1870,7 @@ struct Solver {
         if (approxPlan.useHull) {
             hullMode = true;
             if (enable_stderr_diag) cerr << "[diag] build=hull\n";
-            hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 5e-6);
+            hull.build(std::move(approxPlan.hullA), std::move(approxPlan.hullB), 3.5e-6);
             return;
         }
 
