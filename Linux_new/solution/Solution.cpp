@@ -597,6 +597,7 @@ struct HalfPlane { Pt n; ld rhs; };
 struct PolyCell {
     vector<Pt> p;
     vector<HalfPlane> hp;
+    int hp_start = 0;
     Box box;
     ld area = 0;
 };
@@ -1061,15 +1062,61 @@ struct GeneralSolver {
     vector<unsigned char> bucketState;
     vector<array<int, 9>> bucketSeedSegs;
     vector<unsigned char> bucketSeedCount;
+    vector<HalfPlane> flatHP;
 
     struct BVHNode { Box box; int l = -1, r = -1, start = 0, cnt = 0; };
     vector<int> segOrd;
     vector<BVHNode> segTree;
     int segRoot = -1;
 
+    void compactHalfPlanes() {
+        size_t total = 0;
+        for (const auto& c : cells) total += c.hp.size();
+        flatHP.clear();
+        flatHP.reserve(total);
+        for (auto& c : cells) {
+            c.hp_start = (int)flatHP.size();
+            flatHP.insert(flatHP.end(), c.hp.begin(), c.hp.end());
+            vector<HalfPlane>().swap(c.hp);
+        }
+    }
+
+    inline int pointInConvexFlat(int ci, const Pt& q, ld eps = bound_eps) const {
+        const PolyCell& poly = cells[ci];
+        if (q.x < poly.box.minx - eps || q.x > poly.box.maxx + eps ||
+            q.y < poly.box.miny - eps || q.y > poly.box.maxy + eps) return 0;
+        bool on = false;
+        const HalfPlane* hp = flatHP.data() + poly.hp_start;
+        int n = (int)poly.p.size();
+        for (int i = 0; i < n; ++i) {
+            ld d = hp[i].n.x * q.x + hp[i].n.y * q.y - hp[i].rhs;
+            if (d > eps) return 0;
+            if (d >= -eps) on = true;
+        }
+        return on ? 1 : 2;
+    }
+
     int pointInUnion(const Pt& q, ld eps = bound_eps) const {
         if (cells.empty() || !unionBox.contains(q, eps)) return 0;
         bool on = false;
+
+        if (!flatHP.empty()) {
+            if (cellGrid.ready) {
+                int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+                for (int ptr = cellGrid.offset[bid]; ptr < cellGrid.offset[bid + 1]; ++ptr) {
+                    int st = pointInConvexFlat(cellGrid.items[ptr], q, eps);
+                    if (st == 2) return 2;
+                    if (st == 1) on = true;
+                }
+                return on ? 1 : 0;
+            }
+            for (int i = 0; i < (int)cells.size(); ++i) {
+                int st = pointInConvexFlat(i, q, eps);
+                if (st == 2) return 2;
+                if (st == 1) on = true;
+            }
+            return on ? 1 : 0;
+        }
 
         if (cellGrid.ready) {
             int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
@@ -1093,6 +1140,27 @@ struct GeneralSolver {
     int pointInUnionExcept(const Pt& q, int skipCell, ld eps = bound_eps) const {
         if (cells.empty() || !unionBox.contains(q, eps)) return 0;
         bool on = false;
+
+        if (!flatHP.empty()) {
+            if (cellGrid.ready) {
+                int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
+                for (int ptr = cellGrid.offset[bid]; ptr < cellGrid.offset[bid + 1]; ++ptr) {
+                    int id = cellGrid.items[ptr];
+                    if (id == skipCell) continue;
+                    int st = pointInConvexFlat(id, q, eps);
+                    if (st == 2) return 2;
+                    if (st == 1) on = true;
+                }
+                return on ? 1 : 0;
+            }
+            for (int id = 0; id < (int)cells.size(); ++id) {
+                if (id == skipCell) continue;
+                int st = pointInConvexFlat(id, q, eps);
+                if (st == 2) return 2;
+                if (st == 1) on = true;
+            }
+            return on ? 1 : 0;
+        }
 
         if (cellGrid.ready) {
             int bid = cellGrid.id(cellGrid.clampX(q.x), cellGrid.clampY(q.y));
@@ -1531,6 +1599,7 @@ struct GeneralSolver {
         }
 
         cellGrid.init(cells, unionBox);
+        compactHalfPlanes();
 
         boundary = buildBoundarySegments();
         buildBucketStates();
